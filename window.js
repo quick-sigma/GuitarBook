@@ -206,6 +206,17 @@ export async function openWindow(bytes, width, height, reduced) {
     audioState() {
       return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])
     },
+    fretboardPlan() {
+      return guard(() => {
+        const cap = 4 * 1024 * 1024
+        const ptr = alloc(cap)
+        try {
+          const n = e.gb_fretboard_plan(handle, ptr, cap) >>> 0
+          if (!n) return ''
+          return new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, Math.min(n, cap)))
+        } finally { e.blood_free(ptr, cap) }
+      })
+    },
     audioSlice(fromMs, toMs) {
       return guard(() => {
         const cap = 2 * 1024 * 1024
@@ -247,6 +258,10 @@ export async function openWindow(bytes, width, height, reduced) {
     metronomeToggle() { return guard(() => e.gb_metronome_toggle(handle)) },
     metronomeSet(on) { return guard(() => e.gb_metronome_set(handle, on ? 1 : 0)) },
     setBpm(bpm) { return guard(() => e.gb_set_bpm(handle, bpm >>> 0)) },
+    fretboardOn() { return guard(() => e.gb_fretboard(handle) !== 0) },
+    fretboardToggle() { return guard(() => e.gb_fretboard_toggle(handle) !== 0) },
+    fretboardSet(on) { return guard(() => e.gb_fretboard_set(handle, on ? 1 : 0) !== 0) },
+    fretboardRev() { return guard(() => e.gb_fretboard_rev(handle) >>> 0) },
     get dead() { return dead },
     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
       const payload = encoder.encode(data)

@@ -8,7 +8,7 @@
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #04060d; color: #e6eefc; overflow: hidden; }
   body { display: flex; flex-direction: column; height: 100vh; }
-  #stage { flex: 1 1 auto; min-height: 0; width: 100%; }
+  #stage { flex: 1 1 auto; min-height: 0; width: 100%; position: relative; }
   #surface { position: relative; width: 100%; height: 100%; overflow: hidden; background: #05070f; }
   #surface.gb-drag { outline: 2px dashed #22e6ff; outline-offset: -6px; }
   #gb-mixer { position: fixed; right: 14px; top: 54px; z-index: 60; width: 348px; max-width: calc(100vw - 24px); max-height: 70vh; overflow: auto;
@@ -65,6 +65,31 @@
   .gb-menu-leaf:hover, .gb-menu-leaf.active { background: rgba(34, 230, 255, .16); }
   .gb-menu-arrow { color: #22e6ff; font-weight: 700; }
 
+  /* Pestaña VER (mástil de guitarra animado) + panel overlay desacoplado del render Wasm */
+  .gb-ver-tab {
+    font: 700 12px/1 system-ui, sans-serif; letter-spacing: .07em; cursor: pointer;
+    color: #cfe6ff; background: rgba(34, 230, 255, .08); border: 1px solid rgba(34, 230, 255, .40);
+    border-radius: 999px; padding: 8px 15px; display: inline-flex; align-items: center; gap: 7px;
+    transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .gb-ver-tab:hover { background: rgba(34, 230, 255, .18); border-color: rgba(34, 230, 255, .75); }
+  .gb-ver-tab:focus-visible { outline: 2px solid #7ef0ff; outline-offset: 2px; }
+  .gb-ver-tab .ico { display: inline-block; width: 16px; height: 10px; border-left: 2px solid currentColor; border-top: 1px solid currentColor; border-bottom: 1px solid currentColor;
+    background: linear-gradient(90deg, transparent 18%, currentColor 18%, currentColor 26%, transparent 26%, transparent 44%, currentColor 44%, currentColor 52%, transparent 52%, transparent 70%, currentColor 70%, currentColor 78%, transparent 78%);
+    opacity: .9; }
+  .gb-ver-tab[aria-pressed="true"] {
+    background: linear-gradient(90deg, rgba(34, 230, 255, .34), rgba(126, 240, 255, .20));
+    border-color: rgba(34, 230, 255, .95); color: #f4fdff; box-shadow: 0 0 16px rgba(34, 230, 255, .28);
+  }
+  #gb-fret {
+    position: absolute; left: 40px; right: 40px; bottom: 164px; height: 212px; z-index: 30;
+    background: linear-gradient(180deg, #0a1222 0%, #080e1b 100%);
+    border: 1px solid rgba(70, 110, 180, .38); border-radius: 22px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(140, 200, 255, .06);
+    overflow: hidden; pointer-events: none;
+  }
+  #gb-fret[hidden] { display: none; }
+  #gb-fret-canvas { display: block; width: 100%; height: 100%; }
   #gb-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #boot { position: fixed; left: 16px; top: 54px; z-index: 5; pointer-events: none; font: 13px/1.5 system-ui, sans-serif; color: #8fa2c8; }
   #boot b { color: #22e6ff; }
@@ -74,6 +99,7 @@
 <body>
 <div id="statusbar" role="status" aria-label="Barra de estado">
   <nav id="gb-menubar" aria-label="Menú principal"></nav>
+  <button id="gb-ver" class="gb-ver-tab" type="button" aria-pressed="false" title="Mástil de guitarra animado de 24 trastes (ver notas, técnicas y digitación)"><span class="ico" aria-hidden="true"></span>VER</button>
   <span id="gb-status">Demo integrada — arrastra un .musicxml o pulsa Abrir</span>
   <span id="gb-bank"></span>
   <input id="gb-file" type="file" hidden>
@@ -93,6 +119,7 @@
     <canvas id="labels" aria-hidden="true"></canvas>
     <div id="access"></div>
   </div>
+  <div id="gb-fret" hidden aria-hidden="true"><canvas id="gb-fret-canvas"></canvas></div>
 </div>
 
 <div id="boot">Cargando <b>GuitarBook</b> en WebAssembly…</div>

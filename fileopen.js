@@ -37,6 +37,7 @@ const MENU = [
   },
   {
     id: 'vista', label: 'Vista', children: [
+      { id: 'fretboard', label: 'Mástil de guitarra (pestaña VER)', hook: (node, ctx) => ctx.get('fretboard').toggle() },
       { id: 'fullscreen', label: 'Pantalla completa', hook: (node, ctx) => ctx.get('window').fullscreen() },
     ],
   },
@@ -146,6 +147,25 @@ export function initFileOpen(ui, onLoaded) {
     window.addEventListener('gb-tracks', () => { const p = document.getElementById('gb-mixer'); if (p && !p.hidden) renderMixer() })
   }
 
+  // ——— Pestaña VER: mástil de guitarra animado ———
+  const verBtn = document.getElementById('gb-ver')
+  function applyFretUi(on) {
+    if (verBtn) verBtn.setAttribute('aria-pressed', on ? 'true' : 'false')
+    if (window.__gbFretboard && window.__gbFretboard.setVisible) window.__gbFretboard.setVisible(!!on)
+  }
+  function toggleFretboard() {
+    const on = (ui && ui.fretboardToggle) ? !!ui.fretboardToggle() : false
+    applyFretUi(on)
+    return on
+  }
+  function setFretboard(on) {
+    const state = (ui && ui.fretboardSet) ? !!ui.fretboardSet(!!on) : false
+    applyFretUi(state)
+    return state
+  }
+  if (verBtn) verBtn.addEventListener('click', () => { toggleFretboard() })
+  applyFretUi((ui && ui.fretboardOn) ? !!ui.fretboardOn() : false)
+
   // ——— Composition root: registro de servicios ———
   const services = createContainer()
   services
@@ -175,6 +195,7 @@ export function initFileOpen(ui, onLoaded) {
     .register('sound', () => ({ select: (id) => { if (window.__gbAudio) window.__gbAudio.selectBank(id) } }))
     .register('mixer', () => ({ toggle: () => toggleMixer() }))
     .register('metronome', () => ({ toggle: () => { const u = window.__gbUi; if (u && u.metronomeToggle) u.metronomeToggle() } }))
+    .register('fretboard', () => ({ toggle: () => toggleFretboard(), set: (on) => setFretboard(on) }))
     .register('recents', () => ({
       remember,
       items: () => {

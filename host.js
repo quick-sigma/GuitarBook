@@ -3,6 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { initAudio, reloadPlan } from './audio.js'
 import { initFileOpen } from './fileopen.js'
+import { initFretboard } from './fretboard.js'
 import { load, renderer } from './render.js'
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
@@ -921,6 +922,7 @@ export async function start(opts = {}) {
   runtimeReady = true
   try { initAudio(ui) } catch (err) { console.warn('GuitarBook audio', err) }
   try { initFileOpen(ui, () => reloadPlan(ui)) } catch (err) { console.warn('GuitarBook fileopen', err) }
+  try { initFretboard(ui) } catch (err) { console.warn('GuitarBook fretboard', err) }
 
   function clearSchedule() {
     if (raf) { cancelAnimationFrame(raf); raf = 0 }
