@@ -42,6 +42,9 @@ const TRACK_GAIN = 0.9
 let trackBuses = new Map()
 let trackVol = {}
 let trackMute = {}
+// Atenuación temporal no persistente por pista (modo Tocar / karaoke de guitarra): 1 = normal, 0.22 atenuada, 0 silencio.
+let trackDuck = {}
+let countingIn = false
 try { trackVol = JSON.parse(window.localStorage.getItem('gb:trackvol') || '{}') || {} } catch (e) { trackVol = {} }
 try { trackMute = JSON.parse(window.localStorage.getItem('gb:trackmute') || '{}') || {} } catch (e) { trackMute = {} }
 
@@ -54,7 +57,8 @@ function trackBus(trackId) {
   if (!b) {
     b = ctx.createGain()
     const v = typeof trackVol[id] === 'number' ? trackVol[id] : 1
-    b.gain.value = (trackMute[id] ? 0 : v) * TRACK_GAIN
+    const d = typeof trackDuck[id] === 'number' ? trackDuck[id] : 1
+    b.gain.value = (trackMute[id] ? 0 : v * d) * TRACK_GAIN
     b.connect(master)
     trackBuses.set(id, b)
   }
@@ -65,7 +69,8 @@ function applyTrackGain(id) {
   const b = trackBuses.get(id)
   if (!b || !ctx) return
   const v = typeof trackVol[id] === 'number' ? trackVol[id] : 1
-  const target = trackMute[id] ? 0 : v * TRACK_GAIN
+  const d = typeof trackDuck[id] === 'number' ? trackDuck[id] : 1
+  const target = trackMute[id] ? 0 : v * d * TRACK_GAIN
   try { b.gain.setTargetAtTime(target, ctx.currentTime, 0.015) } catch (e) { b.gain.value = target }
 }
 
@@ -83,9 +88,25 @@ function setTrackMute(id, m) {
   applyTrackGain(key)
 }
 
+// Fija la atenuación temporal de una pista sin tocar el volumen/mute guardados por el usuario.
+function setTrackDuck(id, factor) {
+  const key = Number(id) || 0
+  const f = Math.max(0, Math.min(1, Number(factor)))
+  if (!(f >= 0)) return
+  if (f >= 0.999) delete trackDuck[key]; else trackDuck[key] = f
+  applyTrackGain(key)
+}
+
+function clearTrackDuck() {
+  const ids = Object.keys(trackDuck)
+  trackDuck = {}
+  for (const id of ids) applyTrackGain(id)
+}
+
 function resetTracks() {
   trackVol = {}
   trackMute = {}
+  trackDuck = {}
   try { window.localStorage.removeItem('gb:trackvol'); window.localStorage.removeItem('gb:trackmute') } catch (e) {}
   for (const id of trackBuses.keys()) applyTrackGain(id)
 }
@@ -483,6 +504,7 @@ export function reloadPlan(ui) {
   silenceAll()
   events = []
   trackMeta = new Map()
+  if (Object.keys(trackDuck).length) clearTrackDuck()
   try { window.dispatchEvent(new Event('gb-tracks')) } catch (e) {}
   bufStartMs = 0; bufEndMs = 0; lastScheduledStart = -1; lastPitch = new Map()
   clicks = []; clickIdx = 0; lastClickStart = -1
@@ -639,7 +661,7 @@ function tick(ui) {
     effBpm = st[4] || 120
     beatCount = st[5] || 4
   } catch (e) { return }
-  setMetroOpen(metroOn)
+  setMetroOpen(metroOn || countingIn)
   if (state !== 1) {
     if (prevState === 1) { silenceAll(); lastPitch = new Map() }
     prevState = state
@@ -734,6 +756,29 @@ function smoothPosition() {
   return lastWasmPos
 }
 
+// Cuenta de un compás (clics sintetizados por el bus del metrónomo) y luego ejecuta `done`.
+// No modifica el transporte ni el estado ON/OFF del metrónomo; devuelve la duración en ms.
+function countIn(beats, bpm, done) {
+  if (!ctx) ensureCtx()
+  const n = Math.max(1, Math.min(8, Math.round(Number(beats) || 4)))
+  const bpmR = Math.max(30, Math.min(300, Math.round(Number(bpm) || 120)))
+  if (!ctx) { if (done) done(); return 0 }
+  if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
+  const wasOpen = metroOpen
+  countingIn = true
+  setMetroOpen(true)
+  const t0 = ctx.currentTime + 0.12
+  const beatSec = 60 / bpmR
+  for (let k = 0; k < n; k++) playClick(t0 + k * beatSec, k === 0)
+  const durMs = (0.12 + n * beatSec - 0.06) * 1000
+  setTimeout(() => {
+    countingIn = false
+    setMetroOpen(wasOpen)
+    if (typeof done === 'function') { try { done() } catch (e) {} }
+  }, Math.max(60, durMs))
+  return Math.round(durMs)
+}
+
 export function initAudio(ui) {
   reloadWindow(ui, 0)
   console.log('GuitarBook audio: ' + events.length + ' eventos en ventana inicial, ' + trackMeta.size + ' pistas')
@@ -754,7 +799,10 @@ export function initAudio(ui) {
     tracks: tracksInfo,
     setTrackVolume,
     setTrackMute,
+    setTrackDuck,
+    clearTrackDuck,
     resetTracks,
+    countIn,
     probeNote,
     inspect: bankInspect,
     ctxState: () => ctx ? { state: ctx.state, time: ctx.currentTime, sr: ctx.sampleRate, master: master ? master.gain.value : null } : null,

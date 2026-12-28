@@ -166,6 +166,15 @@ export function initFileOpen(ui, onLoaded) {
   if (verBtn) verBtn.addEventListener('click', () => { toggleFretboard() })
   applyFretUi((ui && ui.fretboardOn) ? !!ui.fretboardOn() : false)
 
+  // Atajos globales (sin interferir con campos de texto): V = pestaña VER, M = metrónomo.
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    const t = e.target
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+    if (e.key === 'v' || e.key === 'V') { e.preventDefault(); toggleFretboard() }
+    else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); const u = window.__gbUi; if (u && u.metronomeToggle) u.metronomeToggle() }
+  })
+
   // ——— Composition root: registro de servicios ———
   const services = createContainer()
   services

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GuitarBook LAB — pruebas del mástil</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="fretboard-ui.css">
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; padding: 0; background: #05070f; color: #e6eefc; font: 13px/1.5 system-ui, sans-serif; }
+    body { padding: 14px 22px 48px; }
+    a { color: #7ef0ff; }
+    .lab-top { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+    .lab-top .back { text-decoration: none; font-weight: 700; color: #cfe6ff; background: rgba(34, 230, 255, .10); border: 1px solid rgba(34, 230, 255, .35); border-radius: 999px; padding: 7px 14px; }
+    .lab-top h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+    .lab-top .sub { color: #8fa6cc; font-size: 12px; }
+    .lab-wrap { max-width: 1240px; margin: 0 auto; }
+    section { margin: 22px 0; }
+    h2 { font-size: 12px; letter-spacing: .12em; color: #7ef0ff; text-transform: uppercase; margin: 0 0 8px; }
+    .card { background: #091020; border: 1px solid rgba(70, 110, 180, .32); border-radius: 16px; padding: 14px 16px; }
+    .lab-summary { font-weight: 800; margin-bottom: 8px; }
+    .lab-summary.ok { color: #7ef0ff; }
+    .lab-summary.bad { color: #ff8fb8; }
+    .lab-tests { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 4px 18px; font-size: 12px; }
+    .lab-test { display: flex; gap: 7px; align-items: flex-start; padding: 2px 0; }
+    .lab-test .ok { color: #7ef0ff; font-weight: 800; }
+    .lab-test .bad { color: #ff8fb8; font-weight: 800; }
+    .lab-test .err { color: #ffb3cc; font-size: 11px; display: block; }
+    .lab-casebar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .lab-casebtn { background: rgba(16, 24, 44, .95); border: 1px solid rgba(80, 105, 150, .4); color: #cfe0f7; border-radius: 8px; padding: 6px 9px; cursor: pointer; font: 600 11px/1 system-ui, sans-serif; }
+    .lab-casebtn:hover { background: rgba(28, 42, 72, .95); }
+    .lab-casebtn.active { background: rgba(34, 230, 255, .18); border-color: rgba(34, 230, 255, .85); color: #e9fdff; }
+    .lab-stage-wrap { position: relative; height: 212px; }
+    .lab-stage-wrap #gb-fret { position: relative; left: auto; right: auto; bottom: auto; height: 212px; width: 100%; z-index: 1; }
+    #gb-fret-opts-pop { position: fixed; right: 24px; top: 76px; bottom: auto; z-index: 90; max-height: calc(100vh - 96px); overflow: auto; }
+    .lab-transport { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+    .lab-transport button { background: rgba(16, 24, 44, .95); border: 1px solid rgba(80, 105, 150, .4); color: #cfe0f7; border-radius: 8px; padding: 7px 12px; cursor: pointer; font: 700 12px/1 system-ui, sans-serif; }
+    .lab-transport button.primary { background: rgba(34, 230, 255, .2); border-color: rgba(34, 230, 255, .85); color: #eafdff; }
+    .lab-transport input[type=range] { flex: 1 1 220px; accent-color: #22e6ff; }
+    .lab-transport .val { color: #bff4ff; font-variant-numeric: tabular-nums; min-width: 120px; text-align: right; font-weight: 700; }
+    .lab-note { color: #8fa6cc; font-size: 11.5px; margin: 8px 0 0; }
+    .lab-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(540px, 1fr)); gap: 14px; }
+    .lab-gcard { background: #091020; border: 1px solid rgba(70, 110, 180, .28); border-radius: 16px; padding: 10px 12px 12px; }
+    .lab-gcard h3 { margin: 0 0 2px; font-size: 12.5px; color: #eaf4ff; }
+    .lab-gcard p { margin: 0 0 8px; color: #8fa6cc; font-size: 11px; }
+    .lab-gcard canvas { width: 100%; height: 212px; display: block; border-radius: 14px; background: linear-gradient(180deg, #0a1222 0%, #080e1b 100%); border: 1px solid rgba(70, 110, 180, .32); }
+    .lab-kbd { display: inline-block; background: rgba(16,24,44,.95); border: 1px solid rgba(80,105,150,.4); border-radius: 5px; padding: 0 5px; font: 700 10px/1.6 ui-monospace, monospace; color: #cfe0f7; }
+    @media (max-width: 760px) { .lab-gallery { grid-template-columns: 1fr; } #gb-fret-opts-pop { right: 10px; left: 10px; width: auto; } }
+  </style>
+</head>
+<body>
+<div class="lab-wrap">
+  <div class="lab-top">
+    <a class="back" href="./index.html">← GuitarBook</a>
+    <h1>LAB · Mástil neurocognitivo y rendimiento</h1>
+    <span class="sub">Pruebas automáticas + escenario interactivo + galería visual. Todo corre en tu navegador, sin tocar la canción que tengas abierta en la app.</span>
+  </div>
+
+  <section>
+    <h2>1 · Pruebas automáticas (modelo + visuales)</h2>
+    <div class="card">
+      <div id="lab-summary" class="lab-summary">Ejecutando…</div>
+      <div id="lab-tests" class="lab-tests"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Escenario interactivo (mismo motor que la pestaña VER)</h2>
+    <div class="card">
+      <div id="lab-cases" class="lab-casebar"></div>
+      <div class="lab-stage-wrap">
+        <div id="gb-fret" hidden role="group" aria-label="Mástil de laboratorio">
+          <canvas id="gb-fret-bg" aria-hidden="true"></canvas>
+          <canvas id="gb-fret-canvas" aria-hidden="true"></canvas>
+          <button id="gb-fret-opts" type="button" aria-haspopup="true" aria-expanded="false" title="Abrir ajustes del mástil (perfil, modo, ayudas, loop, sync)">⚙ Ajustes</button>
+        </div>
+      </div>
+      <div class="lab-transport">
+        <button id="lab-play" class="primary" type="button">▶ Reproducir</button>
+        <button id="lab-stop" type="button">■ Inicio</button>
+        <input id="lab-pos" type="range" min="0" max="7200" step="10" value="0" aria-label="Posición de la frase (ms)">
+        <span id="lab-posval" class="val">0 ms · pausa</span>
+      </div>
+      <p class="lab-note" id="lab-desc"></p>
+      <p class="lab-note">Pulsa <b>⚙ Ajustes</b> dentro del mástil para cambiar <b>Perfil</b> (Aprender / Estudiar / Pro), <b>Modo</b> (Ver / Escuchar / Tocar), <b>Pista</b>, <b>Ayudas</b> (Completas → Solo audio), <b>Loop A–B</b> con auto-tempo y <b>Sync</b>. El escenario simula el reloj y el audio para probar todo sin cargar una canción.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>3 · Galería visual (cada técnica y caso límite)</h2>
+    <div id="lab-gallery" class="lab-gallery"></div>
+  </section>
+</div>
+
+<div id="gb-fret-opts-pop" hidden role="dialog" aria-label="Ajustes del mástil (LAB)">
+  <div class="fb-head">
+    <strong>Ajustes del mástil</strong>
+    <button id="fb-reset" type="button">Restablecer</button>
+  </div>
+  <div class="fb-row"><span class="fb-lbl">PERFIL</span><div class="fb-seg">
+    <button type="button" class="fb-opt" data-group="profile" data-value="aprender">Aprender</button>
+    <button type="button" class="fb-opt" data-group="profile" data-value="estudiar">Estudiar</button>
+    <button type="button" class="fb-opt" data-group="profile" data-value="pro">Pro</button>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">MODO</span><div class="fb-seg">
+    <button type="button" class="fb-opt" data-group="mode" data-value="ver">Ver</button>
+    <button type="button" class="fb-opt" data-group="mode" data-value="escuchar">Escuchar</button>
+    <button type="button" class="fb-opt" data-group="mode" data-value="tocar">Tocar</button>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">PISTA</span><div class="fb-seg">
+    <button type="button" class="fb-opt" data-group="track" data-value="full">Suena</button>
+    <button type="button" class="fb-opt" data-group="track" data-value="duck">Atenuada</button>
+    <button type="button" class="fb-opt" data-group="track" data-value="mute">Silencio</button>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">AYUDAS</span><div class="fb-seg">
+    <button type="button" class="fb-opt" data-group="guidance" data-value="full">Completas</button>
+    <button type="button" class="fb-opt" data-group="guidance" data-value="media">Medias</button>
+    <button type="button" class="fb-opt" data-group="guidance" data-value="minima">Mínimas</button>
+    <button type="button" class="fb-opt" data-group="guidance" data-value="audio">Solo audio</button>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">LOOP A–B</span><div class="fb-seg">
+    <button type="button" class="fb-btn" id="fb-loop-a">A</button>
+    <button type="button" class="fb-btn" id="fb-loop-b">B</button>
+    <button type="button" class="fb-btn" id="fb-loop-x">✕</button>
+    <button type="button" class="fb-btn" id="fb-count">▶ Cuenta</button>
+    <span class="fb-info" id="fb-loop-info"></span>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">AUTO</span><div class="fb-seg">
+    <button type="button" class="fb-opt" data-group="autoStep" data-value="0">Off</button>
+    <button type="button" class="fb-opt" data-group="autoStep" data-value="2">+2 BPM</button>
+    <button type="button" class="fb-opt" data-group="autoStep" data-value="5">+5 BPM</button>
+    <button type="button" class="fb-opt" data-group="autoStep" data-value="10">+10 BPM</button>
+  </div></div>
+  <div class="fb-row"><span class="fb-lbl">SYNC</span><div class="fb-seg">
+    <button type="button" class="fb-btn" id="fb-cal-m">−</button>
+    <span class="fb-val" id="fb-cal-v">0 ms</span>
+    <button type="button" class="fb-btn" id="fb-cal-p">+</button>
+    <span class="fb-info" style="color:#8fa6cc">offset visual (ms)</span>
+  </div></div>
+  <p class="fb-foot">En el LAB el reloj y el audio son simulados: sirve para probar todos los features visuales y de interacción.</p>
+</div>
+
+<script type="module" src="lab.js"></script>
+</body>
+</html>
