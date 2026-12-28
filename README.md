@@ -2,6 +2,8 @@
 
 Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https://github.com/anomalyco/blood)** y compilado a **WebAssembly**. Interfaz web tipo reproductor de tablaturas: partitura por sistemas, cursor karaoke, mezclador por pista, menú tipo diccionario y audio con **SoundFonts reales**.
 
+**Demo en vivo:** <https://quick-sigma.github.io/GuitarBook/>
+
 > Versión inicial (alpha). Faltan adaptadores (GPX/GP, MXL) y varios detalles; ver [Limitaciones](#limitaciones-y-roadmap).
 
 ## Características
@@ -37,6 +39,18 @@ python3 -m http.server 8765
 ```
 
 Controles: **Espacio** play/pausa · botones de transporte (reiniciar, play, stop, loop, velocidad 0.5×–1.5×) · rueda del ratón sobre la partitura · barra de scroll · selector de pista · *Sonido* para cambiar banco/mezclador.
+
+## Publicar en GitHub Pages
+
+La app se sirve desde la rama `gh-pages` (carpeta raíz), que contiene una copia de `web/`.
+Tras cambiar `web/` y hacer commit en `main`:
+
+```sh
+./scripts/deploy_pages.sh   # git subtree push --prefix=web origin gh-pages
+```
+
+GitHub Pages reconstruye el sitio automáticamente (Configuración → Pages → *Deploy from a branch*:
+`gh-pages` / `/`). `web/.nojekyll` evita el procesado de Jekyll.
 
 ## Compilar desde fuente
 
