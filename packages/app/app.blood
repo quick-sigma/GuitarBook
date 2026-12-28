@@ -793,8 +793,6 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let lyric_row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0) })
     let karaoke_style = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD), color: .Some(col(180u8, 248u8, 255u8, 1.0)) })
     let karaoke_mark = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_BOLD), color: .Some(col(255u8, 66u8, 178u8, 1.0)) })
-    let karaoke_hint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(col(110u8, 130u8, 168u8, 1.0)) })
-    let karaoke_hint_r = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Right), color: .Some(col(110u8, 130u8, 168u8, 1.0)) })
 
     let bar_style = v.style(ui.Style {
         bg: .Some(col(11u8, 16u8, 32u8, 0.96)), radius: 26.0, border_w: 1.0, border: .Some(col(80u8, 120u8, 190u8, 0.36)),
@@ -1022,9 +1020,6 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                         v.text_box("lyric", lyric_now, .Fill, .Hug, karaoke_style)
                     }
                     v.space()
-                    v.col("hintbox", ui.Box { w: .Fixed { pt: 380.0 }, align: .End }) { mut v =>
-                        v.text_box("hint", "CINTA KARAOKE · CURSOR MUSICAL", .Fill, .Hug, karaoke_hint_r)
-                    }
                 }
             }
 
