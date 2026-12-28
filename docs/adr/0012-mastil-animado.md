@@ -1,6 +1,6 @@
 # ADR 0012 — Mástil de guitarra animado (pestaña VER)
 
-- **Estado:** aceptado
+- **Estado:** aceptado (actualizado por [ADR 0013](0013-mastil-neuro-rendimiento.md): anticipación en 3 niveles, banda de mano, perfiles/modos/guía, loop A–B, doble canvas y LAB)
 - **Fecha:** 2026-12-28
 
 ## Contexto

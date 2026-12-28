@@ -220,3 +220,30 @@ test "el BPM del slider acelera o frena la pista en la misma proporción" {
     assert guitarbook.core.bpm_at_speed(120u32, c.speed) == 150u32
     assert guitarbook.core.bpm_at_speed(120u32, e.speed) == 90u32
 }
+test "loop A–B: repite el rango y no altera fuera de rango" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    // Rango [500, 1000) con looping: 600 ms reales desde 500 -> 1100 -> envuelve a 600
+    let s1 = guitarbook.core.TransportState { state: .Playing, position_ms: 500.0, speed: 1.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s2, evs) = guitarbook.core.advance(s1, 600.0, plan)
+    assert s2.state == .Playing && evs.is_empty()
+    assert (s2.position_ms - 600.0).abs() < 0.001
+    let (s3, _) = guitarbook.core.advance(s2, 500.0, plan)
+    assert (s3.position_ms - 600.0).abs() < 0.001
+    // Sin looping, el rango A–B no corta la canción
+    let s4 = guitarbook.core.TransportState { state: .Playing, position_ms: 900.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s5, _) = guitarbook.core.advance(s4, 300.0, plan)
+    assert s5.state == .Playing && (s5.position_ms - 1200.0).abs() < 0.001
+    // Activar LOOP desde fuera del rango salta al inicio del rango
+    let s6 = guitarbook.core.TransportState { state: .Paused, position_ms: 0.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s7, _) = guitarbook.core.apply(s6, guitarbook.core.Command.ToggleLoop, plan)
+    assert s7.looping && (s7.position_ms - 500.0).abs() < 0.001
+    // Play desde detenido con looping y rango salta al inicio del rango
+    let s8 = guitarbook.core.TransportState { state: .Stopped, position_ms: 0.0, speed: 1.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s9, _) = guitarbook.core.apply(s8, guitarbook.core.Command.Play, plan)
+    assert s9.state == .Playing && (s9.position_ms - 500.0).abs() < 0.001
+    // Loop de canción completa sin rango sigue funcionando
+    let s10 = guitarbook.core.TransportState { state: .Playing, position_ms: 1800.0, speed: 1.0, looping: true }
+    let (s11, _) = guitarbook.core.advance(s10, 500.0, plan)
+    assert (s11.position_ms - 300.0).abs() < 0.001
+}

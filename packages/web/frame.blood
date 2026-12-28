@@ -286,6 +286,82 @@ pub fn gb_set_bpm(handle: u64, bpm: u32) -> u32 {
     1u32
 }
 
+/// Loop A–B: fija el rango [start_ms, end_ms) y activa looping. Devuelve 1 si el rango es válido.
+@export("gb_loop_set")
+pub fn gb_loop_set(handle: u64, start_ms: f64, end_ms: f64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let total = s.model.plan.total_ms
+    let st0 = if start_ms < 0.0 { 0.0 } else if start_ms > total { total } else { start_ms }
+    let en0 = if end_ms < 0.0 { 0.0 } else if end_ms > total { total } else { end_ms }
+    if en0 - st0 < 50.0 { return 0u32 }
+    let t = s.model.transport
+    let tick0 = guitarbook.core.ms_to_tick(s.model.plan, t.position_ms)
+    let mp0 = guitarbook.core.metronome_at(s.model.plan, tick0)
+    let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, t.speed)
+    let pos = if t.position_ms < st0 - 0.001 || t.position_ms >= en0 - 0.001 { st0 } else { t.position_ms }
+    s.model.transport = guitarbook.core.TransportState {
+        state: t.state, position_ms: pos, speed: t.speed, looping: true, loop_start_ms: st0, loop_end_ms: en0,
+    }
+    guitarbook.app.sync_metro_phase(mut s.model, false, old_eff, mp0.beats)
+    1u32
+}
+
+/// Loop A–B: quita el rango y desactiva looping.
+@export("gb_loop_clear")
+pub fn gb_loop_clear(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let t = s.model.transport
+    s.model.transport = guitarbook.core.TransportState {
+        state: t.state, position_ms: t.position_ms, speed: t.speed, looping: false, loop_start_ms: 0.0, loop_end_ms: 0.0,
+    }
+    1u32
+}
+
+/// Loop activo (1) o desactivado (0).
+@export("gb_looping")
+pub fn gb_looping(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.transport.looping { 1u32 } else { 0u32 }
+}
+
+/// Inicio del rango A–B en ms (0 si no hay rango).
+@export("gb_loop_start")
+pub fn gb_loop_start(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.loop_start_ms
+}
+
+/// Fin del rango A–B en ms (0 si no hay rango).
+@export("gb_loop_end")
+pub fn gb_loop_end(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.loop_end_ms
+}
+
+/// Salta a `ms` (ms de canción) sin cambiar el estado del transporte. Devuelve 1.
+@export("gb_seek_ms")
+pub fn gb_seek_ms(handle: u64, ms: f64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let total = s.model.plan.total_ms
+    let target = if ms < 0.0 { 0.0 } else if ms > total { total } else { ms }
+    let t = s.model.transport
+    let tick0 = guitarbook.core.ms_to_tick(s.model.plan, t.position_ms)
+    let mp0 = guitarbook.core.metronome_at(s.model.plan, tick0)
+    let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, t.speed)
+    s.model.transport = guitarbook.core.TransportState {
+        state: t.state, position_ms: target, speed: t.speed, looping: t.looping,
+        loop_start_ms: t.loop_start_ms, loop_end_ms: t.loop_end_ms,
+    }
+    guitarbook.app.sync_metro_phase(mut s.model, false, old_eff, mp0.beats)
+    1u32
+}
+
 /// Pestaña VER: estado del panel del mástil (1 visible, 0 oculto).
 @export("gb_fretboard")
 pub fn gb_fretboard(handle: u64) -> u32 {
@@ -333,7 +409,8 @@ pub fn gb_fretboard_plan(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let events = guitarbook.fretboard.timeline(s.model.song, s.model.plan, s.model.track)
-    let text = guitarbook.fretboard.to_text(s.model.track, events.view_of())
+    let spans = guitarbook.fretboard.measure_spans(s.model.plan)
+    let text = guitarbook.fretboard.to_text(s.model.track, events.view_of(), spans.view_of())
     let bytes = std.bytes.of_str(text)
     let cap = out.len()
     let n = if bytes.len() < cap { bytes.len() } else { cap }

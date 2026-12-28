@@ -17,6 +17,25 @@ pub struct FretEvent {
     pub bpm: u32 = 120u32
 }
 
+/// Compás desplegado en milisegundos de canción (para loop A–B y anclas visuales).
+@derive(Copy, Eq, Show)
+pub struct FretMeasure {
+    pub start_ms: u64 = 0u64
+    pub end_ms: u64 = 0u64
+}
+
+/// Límites en ms de cada compás desplegado (incluye repeticiones y cambios de tempo).
+pub fn measure_spans(plan: guitarbook.core.PlaybackPlan) -> Vec<FretMeasure> {
+    let out: Vec<FretMeasure> = []
+    for m in plan.measures.view_of() {
+        out.push(FretMeasure {
+            start_ms: guitarbook.core.tick_to_ms(plan, m.start_tick).to_u64(),
+            end_ms: guitarbook.core.tick_to_ms(plan, m.start_tick + m.dur_ticks).to_u64(),
+        })
+    }
+    move out
+}
+
 /// Traste alterno del trill (0 si la nota no tiene trill). Si el formato no lo especifica
 /// (fret <= traste actual), se usa +2 trastes como aproximación visual.
 pub fn trill_fret(fret: u8, mods: guitarbook.core.Modifiers) -> u8 {
@@ -72,8 +91,9 @@ pub fn timeline(song: guitarbook.core.Song, plan: guitarbook.core.PlaybackPlan, 
 /// Serializa la línea de tiempo como texto:
 ///   H <pista> <nEventos>
 ///   N <iniMs> <finMs> <cuerda> <traste> <midi> <flags> <bendCents> <bendRel> <slide> <trem> <trillFret> <bpm>
+///   P <iniMs> <finMs>   (un compás desplegado por línea, para loop A–B y guías)
 /// donde `flags` es `Modifiers.to_bits` (mismos bits que el protocolo de audio).
-pub fn to_text(track: u64, events: [FretEvent]) -> str {
+pub fn to_text(track: u64, events: [FretEvent], measures: [FretMeasure]) -> str {
     let text: str = ""
     text.push("H ")
     std.text.push_u64(mut text, track)
@@ -106,6 +126,13 @@ pub fn to_text(track: u64, events: [FretEvent]) -> str {
         std.text.push_u64(mut text, trill_fret(ev.fret, ev.mods).to_u64())
         text.push(" ")
         std.text.push_u64(mut text, ev.bpm.to_u64())
+        text.push("\n")
+    }
+    for m in measures {
+        text.push("P ")
+        std.text.push_u64(mut text, m.start_ms)
+        text.push(" ")
+        std.text.push_u64(mut text, m.end_ms)
         text.push("\n")
     }
     move text

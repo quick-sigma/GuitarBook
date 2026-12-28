@@ -7,5 +7,5 @@ Package {
         Dep { name: "guitarbook.app" },
         Dep { name: "guitarbook.fretboard" },
     ]
-    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "gb_audio_plan", "gb_position", "gb_state", "gb_speed", "gb_load", "gb_load_error", "gb_toggle_play", "gb_set_speed", "gb_advance", "gb_audio_slice", "gb_metronome", "gb_metro_beats", "gb_bpm", "gb_metronome_toggle", "gb_metronome_set", "gb_set_bpm", "gb_fretboard", "gb_fretboard_toggle", "gb_fretboard_set", "gb_fretboard_rev", "gb_fretboard_plan"] }
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "gb_audio_plan", "gb_position", "gb_state", "gb_speed", "gb_load", "gb_load_error", "gb_toggle_play", "gb_set_speed", "gb_advance", "gb_audio_slice", "gb_metronome", "gb_metro_beats", "gb_bpm", "gb_metronome_toggle", "gb_metronome_set", "gb_set_bpm", "gb_fretboard", "gb_fretboard_toggle", "gb_fretboard_set", "gb_fretboard_rev", "gb_fretboard_plan", "gb_loop_set", "gb_loop_clear", "gb_looping", "gb_loop_start", "gb_loop_end", "gb_seek_ms"] }
 }

@@ -46,8 +46,12 @@ test "timeline: notas, cambio de tempo, técnicas y protocolo de texto" {
     // m2 a 60 BPM: negra = 1000 ms
     assert evs[2u64].start_ms == 1000u64 && evs[2u64].end_ms == 2000u64 && evs[2u64].bpm == 60u32
     assert guitarbook.fretboard.trill_fret(12u8, evs[2u64].mods) == 14u8
-    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of())
-    let expected = "H 0 3\nN 0 500 2 5 60 9 100 1 0 0 0 120\nN 500 1000 1 7 66 20 0 0 1 0 0 120\nN 1000 2000 0 12 76 65536 0 0 0 0 14 60\n"
+    let spans = guitarbook.fretboard.measure_spans(plan)
+    assert spans.len() == 2u64
+    assert spans[0u64].start_ms == 0u64 && spans[0u64].end_ms == 1000u64
+    assert spans[1u64].start_ms == 1000u64 && spans[1u64].end_ms == 2000u64
+    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of(), spans.view_of())
+    let expected = "H 0 3\nN 0 500 2 5 60 9 100 1 0 0 0 120\nN 500 1000 1 7 66 20 0 0 1 0 0 120\nN 1000 2000 0 12 76 65536 0 0 0 0 14 60\nP 0 1000\nP 1000 2000\n"
     assert txt == expected
 }
 

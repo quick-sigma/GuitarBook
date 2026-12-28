@@ -89,7 +89,46 @@
     overflow: hidden; pointer-events: none;
   }
   #gb-fret[hidden] { display: none; }
-  #gb-fret-canvas { display: block; width: 100%; height: 100%; }
+  #gb-fret-bg, #gb-fret-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  #gb-fret-bg { z-index: 0; }
+  #gb-fret-canvas { z-index: 1; }
+  #gb-fret-opts {
+    position: absolute; top: 4px; right: 8px; z-index: 2; pointer-events: auto; cursor: pointer;
+    height: 20px; padding: 0 9px; border-radius: 999px; font: 700 10px/1 system-ui, sans-serif;
+    color: #cfe6ff; background: rgba(16, 28, 50, .92); border: 1px solid rgba(95, 135, 198, .55);
+  }
+  #gb-fret-opts:hover { background: rgba(28, 52, 86, .96); color: #eaf7ff; }
+  #gb-fret-opts:focus-visible { outline: 2px solid #7ef0ff; outline-offset: 2px; }
+  #gb-fret-opts-pop {
+    position: fixed; right: 40px; bottom: 386px; z-index: 70; width: 430px; max-width: calc(100vw - 24px);
+    background: #0b1226; border: 1px solid #26365e; border-radius: 14px; padding: 12px 14px 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .65); color: #dbe7ff; font: 12px/1.4 system-ui, sans-serif;
+  }
+  #gb-fret-opts-pop[hidden] { display: none; }
+  .fb-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .fb-head strong { flex: 1 1 auto; font-size: 13px; color: #eaf4ff; }
+  .fb-head button { background: rgba(34, 230, 255, .12); border: 1px solid rgba(34, 230, 255, .35); color: #cfe6ff;
+    border-radius: 8px; padding: 4px 9px; cursor: pointer; font: 600 11px/1 system-ui, sans-serif; }
+  .fb-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(120, 145, 200, .14); }
+  .fb-lbl { flex: 0 0 54px; color: #8fa6cc; font: 700 9.5px/1 system-ui, sans-serif; letter-spacing: .06em; }
+  .fb-seg { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; align-items: center; }
+  .fb-opt, .fb-btn {
+    background: rgba(16, 24, 44, .95); border: 1px solid rgba(80, 105, 150, .4); color: #cfe0f7;
+    border-radius: 8px; padding: 5px 8px; cursor: pointer; font: 600 11px/1 system-ui, sans-serif;
+  }
+  .fb-opt:hover, .fb-btn:hover { background: rgba(28, 42, 72, .95); }
+  .fb-opt.active { background: rgba(34, 230, 255, .18); border-color: rgba(34, 230, 255, .85); color: #e9fdff; }
+  .fb-btn.active { background: rgba(255, 209, 102, .18); border-color: rgba(255, 209, 102, .8); color: #ffeab8; }
+  .fb-val { min-width: 52px; text-align: center; font: 700 11px/1 system-ui, sans-serif; color: #bff4ff; font-variant-numeric: tabular-nums; }
+  .fb-info { margin-left: auto; color: #ffd166; font: 600 10px/1 system-ui, sans-serif; }
+  .fb-foot { margin: 8px 0 0; color: #6f86b0; font-size: 10.5px; line-height: 1.35; }
+  .gb-lab-tab {
+    font: 700 12px/1 system-ui, sans-serif; letter-spacing: .07em; text-decoration: none; cursor: pointer;
+    color: #e7d9ff; background: rgba(185, 167, 255, .10); border: 1px solid rgba(185, 167, 255, .45);
+    border-radius: 999px; padding: 8px 14px; display: inline-flex; align-items: center;
+  }
+  .gb-lab-tab:hover { background: rgba(185, 167, 255, .22); border-color: rgba(185, 167, 255, .85); }
+  .gb-lab-tab:focus-visible { outline: 2px solid #b9a7ff; outline-offset: 2px; }
   #gb-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #boot { position: fixed; left: 16px; top: 54px; z-index: 5; pointer-events: none; font: 13px/1.5 system-ui, sans-serif; color: #8fa2c8; }
   #boot b { color: #22e6ff; }
@@ -100,6 +139,7 @@
 <div id="statusbar" role="status" aria-label="Barra de estado">
   <nav id="gb-menubar" aria-label="Menú principal"></nav>
   <button id="gb-ver" class="gb-ver-tab" type="button" aria-pressed="false" title="Mástil de guitarra animado de 24 trastes (ver notas, técnicas y digitación)"><span class="ico" aria-hidden="true"></span>VER</button>
+  <a id="gb-lab" class="gb-lab-tab" href="lab.html" target="_blank" rel="noopener" title="Abrir el laboratorio de pruebas visuales del mástil (nueva pestaña)">LAB</a>
   <span id="gb-status">Demo integrada — arrastra un .musicxml o pulsa Abrir</span>
   <span id="gb-bank"></span>
   <input id="gb-file" type="file" hidden>
@@ -119,7 +159,79 @@
     <canvas id="labels" aria-hidden="true"></canvas>
     <div id="access"></div>
   </div>
-  <div id="gb-fret" hidden aria-hidden="true"><canvas id="gb-fret-canvas"></canvas></div>
+  <div id="gb-fret" hidden role="group" aria-label="Mástil de guitarra animado (pestaña VER)">
+    <canvas id="gb-fret-bg" aria-hidden="true"></canvas>
+    <canvas id="gb-fret-canvas" aria-hidden="true"></canvas>
+    <button id="gb-fret-opts" type="button" aria-haspopup="true" aria-expanded="false" title="Ajustes del mástil: perfil, modo, ayudas, loop A–B y sincronía">⚙ Ajustes</button>
+  </div>
+</div>
+<div id="gb-fret-opts-pop" hidden role="dialog" aria-label="Ajustes del mástil">
+  <div class="fb-head">
+    <strong>Ajustes del mástil</strong>
+    <button id="fb-reset" type="button" title="Volver a los ajustes por defecto">Restablecer</button>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">PERFIL</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-opt" data-group="profile" data-value="aprender" title="Máxima ayuda: anticipación 1,9 s, mano con dedos y técnicas">Aprender</button>
+      <button type="button" class="fb-opt" data-group="profile" data-value="estudiar" title="Ayuda intermedia: 1,4 s y banda de mano sutil">Estudiar</button>
+      <button type="button" class="fb-opt" data-group="profile" data-value="pro" title="Mínima tinta para tocar en directo: 1,1 s, sin mano ni leyenda">Pro</button>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">MODO</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-opt" data-group="mode" data-value="ver" title="Reproducción normal con todas las guías del perfil">Ver</button>
+      <button type="button" class="fb-opt" data-group="mode" data-value="escuchar" title="Modelo auditivo: menos anticipación, sin fantasmas lejanos">Escuchar</button>
+      <button type="button" class="fb-opt" data-group="mode" data-value="tocar" title="Tocar encima: atenúa o silencia la pista seleccionada">Tocar</button>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">PISTA</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-opt" data-group="track" data-value="full" title="La pista seleccionada suena normal">Suena</button>
+      <button type="button" class="fb-opt" data-group="track" data-value="duck" title="Atenúa la pista seleccionada al 22 % (modo Tocar)">Atenuada</button>
+      <button type="button" class="fb-opt" data-group="track" data-value="mute" title="Silencia la pista seleccionada (modo Tocar)">Silencio</button>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">AYUDAS</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-opt" data-group="guidance" data-value="full" title="Todas las ayudas del perfil">Completas</button>
+      <button type="button" class="fb-opt" data-group="guidance" data-value="media" title="Sin fantasmas lejanos ni etiquetas de técnica en fantasmas">Medias</button>
+      <button type="button" class="fb-opt" data-group="guidance" data-value="minima" title="Solo notas activas, siguiente ataque y técnicas en la activa">Mínimas</button>
+      <button type="button" class="fb-opt" data-group="guidance" data-value="audio" title="Solo la nota activa: entrena el oído y la memoria">Solo audio</button>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">LOOP A–B</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-btn" id="fb-loop-a" title="Marcar inicio del loop en este compás">A</button>
+      <button type="button" class="fb-btn" id="fb-loop-b" title="Marcar fin del loop en este compás (si es el mismo de A, un compás más)">B</button>
+      <button type="button" class="fb-btn" id="fb-loop-x" title="Quitar el loop A–B">✕</button>
+      <button type="button" class="fb-btn" id="fb-count" title="Cuenta de un compás y reproducir (loop A–B si está activo)">▶ Cuenta</button>
+      <span class="fb-info" id="fb-loop-info"></span>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">AUTO</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-opt" data-group="autoStep" data-value="0" title="No cambiar el tempo en cada pasada">Off</button>
+      <button type="button" class="fb-opt" data-group="autoStep" data-value="2" title="Subir 2 BPM al repetir el loop">+2 BPM</button>
+      <button type="button" class="fb-opt" data-group="autoStep" data-value="5" title="Subir 5 BPM al repetir el loop">+5 BPM</button>
+      <button type="button" class="fb-opt" data-group="autoStep" data-value="10" title="Subir 10 BPM al repetir el loop">+10 BPM</button>
+    </div>
+  </div>
+  <div class="fb-row">
+    <span class="fb-lbl">SYNC</span>
+    <div class="fb-seg">
+      <button type="button" class="fb-btn" id="fb-cal-m" title="Adelantar/retrasar la imagen 5 ms">−</button>
+      <span class="fb-val" id="fb-cal-v">0 ms</span>
+      <button type="button" class="fb-btn" id="fb-cal-p" title="Adelantar/retrasar la imagen 5 ms">+</button>
+      <span class="fb-info" style="color:#8fa6cc">offset visual (ms)</span>
+    </div>
+  </div>
+  <p class="fb-foot">Perfil = cuánta ayuda ves. Modo Tocar atenúa o silencia la pista seleccionada para practicar encima. Ayudas = guía decreciente (de leer a escuchar).</p>
 </div>
 
 <div id="boot">Cargando <b>GuitarBook</b> en WebAssembly…</div>

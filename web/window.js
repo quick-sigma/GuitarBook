@@ -204,7 +204,7 @@ export async function openWindow(bytes, width, height, reduced) {
       })
     },
     audioState() {
-      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle)])
     },
     fretboardPlan() {
       return guard(() => {
@@ -262,6 +262,9 @@ export async function openWindow(bytes, width, height, reduced) {
     fretboardToggle() { return guard(() => e.gb_fretboard_toggle(handle) !== 0) },
     fretboardSet(on) { return guard(() => e.gb_fretboard_set(handle, on ? 1 : 0) !== 0) },
     fretboardRev() { return guard(() => e.gb_fretboard_rev(handle) >>> 0) },
+    setLoopRange(startMs, endMs) { return guard(() => e.gb_loop_set(handle, startMs, endMs) >>> 0) },
+    clearLoopRange() { return guard(() => e.gb_loop_clear(handle) >>> 0) },
+    seekMs(ms) { return guard(() => e.gb_seek_ms(handle, ms) >>> 0) },
     get dead() { return dead },
     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
       const payload = encoder.encode(data)

@@ -20,11 +20,15 @@ Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https:
   - Visible siempre en la pantalla principal: interruptor ON/OFF, luces de pulso del compás, lectura de BPM efectivo, BPM original, porcentaje de velocidad y botones −/+ (±1 BPM).
   - **Slider de 30 a 300 BPM (paso 1 BPM)**: fija el BPM exacto; está ligado al tempo de la pista, así que al acelerar la reproducción la canción avanza más rápido y al frenar avanza más lento en la misma proporción.
   - Al reproducir, el metrónomo hace clic en la rejilla de la canción (con acento en el pulso 1 y siguiendo cambios de tempo); en pausa o detenido funciona como metrónomo libre al BPM elegido.
-- **Pestaña VER — mástil de guitarra animado de 24 trastes** (capa desacoplada del render de la partitura):
-  - Se activa con la pestaña **VER** de la barra de estado y ocupa una fila compacta sobre la barra de transporte.
-  - Las notas aparecen **con anticipación** (fantasma con aro de cuenta atrás), estallan al atacarse y se conectan con la **siguiente nota mediante un arco** que crece y lleva una chispa viajera; si la siguiente nota está en otra cuerda se dibuja un conector discontinuo de cambio de cuerda.
-  - Técnicas visualizadas: bend que deforma la cuerda (con release), vibrato ondulado, armónico en rombo, tap con doble anillo, slap/pop, trill alternando trastes, trémolo, slides con flechas, palm mute, let ring, staccato, acentos, ghost y dead.
-  - Guías: números de traste 1–24, inlays, afinación, colores por cuerda, leyenda de símbolos, cabecera con `AHORA`/`SIGUE` (traste, nota y técnica), BPM y estado; en pistas de percusión muestra un aviso.
+- **Pestaña VER — mástil de guitarra animado de 24 trastes (neurocognitivo y en tiempo real)** (capa desacoplada del render de la partitura):
+  - Se activa con la pestaña **VER** de la barra de estado (o tecla `V`) y ocupa una fila compacta sobre la barra de transporte.
+  - **Anticipación en 3 niveles** (lejos = arco de cuenta atrás; medio = número y forma; cerca = técnica completa) con ventanas en **segundos reales** escaladas por velocidad, arcos que conectan la nota actual con la siguiente (H/P, slide, chispa viajera) y conectores discontinuos al cambiar de cuerda.
+  - **Banda de posición de mano** de 4 trastes con dedos **1–4** alineados al traste (dedo activo resaltado), posición y digitación en la cabecera (`POS. 3 · AHORA 5·A3 d1 · SIGUE 7·B3 d3 (ligado)`).
+  - Técnicas con codificación dual (color + forma + etiqueta): bend que deforma la cuerda (con release), vibrato ondulado, armónico en rombo, tap con doble anillo, slap/pop, trill alternando trastes, trémolo, slides con flechas, palm mute, let ring, staccato, acentos, ghost y dead.
+  - **Ajustes del mástil** (`⚙ Ajustes` o panel `#gb-fret-opts-pop`): perfiles **Aprender / Estudiar / Pro** (reversión de experticia), modos **Ver / Escuchar / Tocar**, pista **Suena / Atenuada / Silencio** en modo Tocar (ducking no persistente de la pista seleccionada), **Ayudas** decrecientes (Completas → Medias → Mínimas → Solo audio), **Loop A–B** por compás con **auto-tempo** (+2/+5/+10 BPM por vuelta) y **cuenta atrás** de un compás, y **SYNC** (±150 ms). Respeta `prefers-reduced-motion`; atajos `V` (VER) y `M` (metrónomo).
+  - **Rendimiento en tiempo real**: dos canvases (capa fija cacheada + capa dinámica sin `shadowBlur` ni gradientes por frame), DPR con presupuesto de ~1,5 MP, bucle rAF capado a ~60 fps con modo adaptativo ~30 fps, sondeos Wasm throttled, `ResizeObserver` sin lecturas de layout por frame y salto de repintados en silencios/percusión. Métricas en `window.__gbFretboard.state().perf`.
+  - **Pestaña LAB** (`lab.html`, enlace `LAB` en la barra de estado): 18 pruebas automáticas en navegador (modelo + píxeles), escenario interactivo con reloj/audio simulados y galería visual de 14 casos.
+  - Investigación y decisiones: [docs/INVESTIGACION-MASTIL-NEURO.md](docs/INVESTIGACION-MASTIL-NEURO.md) · [ADR 0012](docs/adr/0012-mastil-animado.md) · [ADR 0013](docs/adr/0013-mastil-neuro-rendimiento.md).
 - **Audio**:
   - Sampler propio de **SoundFont 2 (PCM 16-bit)** y **SF3 (Ogg Vorbis)** en `web/soundfont.js`, sin dependencias, con decodificación perezosa y precarga de las muestras de la canción.
   - **3 bancos** cargables desde *Sonido*: **Alta calidad** (SF2 32 MB, por defecto), **Equilibrado** (SF2 gzip 29 MB, sin pérdida) y **Ultra ligero** (SF3 4 MB).
@@ -47,7 +51,7 @@ python3 -m http.server 8765
 # abrir http://127.0.0.1:8765/
 ```
 
-Controles: **Espacio** play/pausa · botones de transporte (reiniciar, play, stop, loop, velocidad 0.5×–1.5×) · rueda del ratón sobre la partitura · barra de scroll · selector de pista · *Sonido* para cambiar banco/mezclador.
+Controles: **Espacio** play/pausa · **V** pestaña VER · **M** metrónomo · botones de transporte (reiniciar, play, stop, loop, tempo con slider 30–300 BPM) · rueda del ratón sobre la partitura · barra de scroll · selector de pista · *Sonido* para cambiar banco/mezclador · **⚙ Ajustes** del mástil para perfiles/modos/loop A–B.
 
 ## Publicar en GitHub Pages
 
@@ -66,11 +70,17 @@ GitHub Pages reconstruye el sitio automáticamente (Configuración → Pages →
 Requisitos: **Blood 0.0.25** (`curl -fsSL https://blood-lang.org/install.sh | sh`), **Clang 19+** y `lld`/`wasm-ld`, y un checkout de Blood (`BLOOD_SRC`, por defecto `/tmp/opencode/blood`) con `std/`, `pkg/ui`, `pkg/ui/web`, `pkg/xml`, etc.
 
 ```sh
-./scripts/blood_build.sh test guitarbook/core      # modelo, unfold, transporte
+./scripts/blood_build.sh test guitarbook/core      # modelo, unfold, transporte (loop A–B)
 ./scripts/blood_build.sh test guitarbook/formats   # parsers GP3–5 y MusicXML
 ./scripts/blood_build.sh test guitarbook/sheet     # layout
+./scripts/blood_build.sh test guitarbook/fretboard # dominio del mástil (línea de tiempo, compases, protocolo)
+node --test web/tests/fretboard.test.mjs           # 11 tests JS del modelo del mástil
 ./scripts/blood_build.sh web                       # reconstruye web/surface.wasm + host JS
 ```
+
+**Pruebas visuales**: abre `web/lab.html` (o la pestaña **LAB** de la barra de estado) para ejecutar
+las 18 pruebas en navegador (modelo + píxeles), usar el escenario interactivo y ver la galería de
+técnicas.
 
 El script de build copia los paquetes de Blood desde el checkout y aplica `scripts/patch_host.py` para exponer el puente de audio/carga de archivos en el host web.
 
@@ -84,12 +94,14 @@ packages/fretboard   dominio del mástil: Song + PlaybackPlan → línea de tiem
 packages/sheet       maquetación: Song + ventana → cajas por sistema/compás/tiempo (O(1) lookups)
 packages/app         UI MVU: Model/Msg/on/draw, demo original, etiquetas de técnica, canvas
 packages/web         exportaciones Wasm (open_surface/step_surface, gb_audio_slice, gb_advance, gb_load…)
-web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, fretboard.js (mástil animado en Canvas), menú (signals/DI), soundfonts/
+web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, menú (signals/DI), soundfonts/,
+                     fretboard-model.js (datos/reglas puro), fretboard-render.js (Canvas2D), fretboard.js (motor),
+                     lab.html + lab.js (laboratorio de pruebas visuales), tests/fretboard.test.mjs
 scripts/             blood_build.sh (stage/test/web) y patch_host.py
-docs/                arquitectura, crítica, sonido y ADRs 0001–0012
+docs/                arquitectura, crítica, sonido, investigación neurocognitiva y ADRs 0001–0013
 ```
 
-Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [ADR 0011](docs/adr/0011-metronomo-y-tempo.md); mástil animado: [ADR 0012](docs/adr/0012-mastil-animado.md)).
+Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [INVESTIGACIÓN-MASTIL-NEURO](docs/INVESTIGACION-MASTIL-NEURO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [0011](docs/adr/0011-metronomo-y-tempo.md); mástil animado: [0012](docs/adr/0012-mastil-animado.md); neurocognitivo y tiempo real: [0013](docs/adr/0013-mastil-neuro-rendimiento.md)).
 
 ## Bancos de sonido y créditos
 
