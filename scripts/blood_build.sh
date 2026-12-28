@@ -17,7 +17,7 @@ stage_all() {
     [ -d "$blood_src/pkg/$d" ] && rsync -a "$blood_src/pkg/$d/" "$stage/pkg/$d/"
   done
   rsync -a "$blood_src/pkg/ui/" "$stage/pkg/ui/"
-  for d in core formats sheet app web; do
+  for d in core formats fretboard sheet app web; do
     [ -d "$here/packages/$d" ] && rsync -a "$here/packages/$d/" "$stage/guitarbook/$d/"
   done
   cat > "$stage/workspace.blood" <<'EOF'
@@ -26,7 +26,7 @@ Workspace {
         "std", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/verify", "pkg/xml", "pkg/zip",
         "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff",
         "pkg/ui/render_plan", "pkg/ui/web",
-        "guitarbook/core", "guitarbook/formats", "guitarbook/sheet", "guitarbook/app", "guitarbook/web",
+        "guitarbook/core", "guitarbook/formats", "guitarbook/fretboard", "guitarbook/sheet", "guitarbook/app", "guitarbook/web",
     ]
 }
 EOF

@@ -10,10 +10,14 @@ pub const WINDOW_MEASURES: u64 = 28u64
 pub const BPM_MIN: u32 = 30u32
 pub const BPM_MAX: u32 = 300u32
 
-/// Altura visible máxima del lector: deja sitio a cabecera, transporte y barra de estado.
-pub fn viewer_height(view_h: f32) -> f32 {
-    let h = view_h - 450.0
-    if h > 560.0 { 560.0 } else if h < 230.0 { 230.0 } else { h }
+/// Altura visible del lector: deja sitio a cabecera, transporte, barra de estado y, si la
+/// pestaña VER está activa, a la fila del mástil (panel de 196 px + separación).
+pub fn viewer_height(view_h: f32, fretboard: bool) -> f32 {
+    let reserve: f32 = if fretboard { 672.0 } else { 450.0 }
+    let min_h: f32 = if fretboard { 110.0 } else { 230.0 }
+    let max_h: f32 = if fretboard { 338.0 } else { 560.0 }
+    let h = view_h - reserve
+    if h > max_h { max_h } else if h < min_h { min_h } else { h }
 }
 
 /// Límite de scroll vertical para la ventana actual.
@@ -61,6 +65,10 @@ pub struct Model {
     pub clock_ms: f64 = 0.0,
     /// Instante (clock_ms) en que arrancó la fase actual del metrónomo libre.
     pub metro_t0: f64 = 0.0,
+    /// Pestaña VER: el panel del mástil está visible y el layout le reserva una fila.
+    pub fretboard: bool = false,
+    /// Revisión de la línea de tiempo del mástil (cambia al cargar canción o cambiar de pista).
+    pub fretboard_rev: u32 = 0u32,
 }
 
 @derive(Copy, Eq)
@@ -146,9 +154,9 @@ pub fn Model.new() -> Model {
     Model {
         song: move song, plan: move plan, track: 0u64, layout: move layout,
         transport: guitarbook.core.TransportState {}, rgb: true, particles: true, looping_active: false, pump_id: 0u64,
-        view_w: 1280.0, view_h: 840.0, scroll_y: 0.0, viewer_h: guitarbook.app.viewer_height(840.0),
+        view_w: 1280.0, view_h: 840.0, scroll_y: 0.0, viewer_h: guitarbook.app.viewer_height(840.0, false),
         layout_start: 0u64, total_measures: total,
-        metronome: false, clock_ms: 0.0, metro_t0: 0.0,
+        metronome: false, clock_ms: 0.0, metro_t0: 0.0, fretboard: false, fretboard_rev: 0u32,
     }
 }
 
@@ -159,7 +167,7 @@ pub fn Model.with_size(w: f32, h: f32) -> Model {
         m.view_w = w
         m.layout = guitarbook.app.window_layout(m.song, w, 0u64, 0u64)
     }
-    if h > 200.0 { m.view_h = h; m.viewer_h = guitarbook.app.viewer_height(h) }
+    if h > 200.0 { m.view_h = h; m.viewer_h = guitarbook.app.viewer_height(h, m.fretboard) }
     m
 }
 
@@ -282,6 +290,7 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 s.track = i
                 s.layout = guitarbook.app.window_layout(s.song, s.view_w, i, s.layout_start)
                 s.scroll_y = 0.0
+                s.fretboard_rev += 1u32
             }
         }
         .ScrollBy(dy) => {

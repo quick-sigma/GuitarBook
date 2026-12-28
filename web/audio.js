@@ -26,6 +26,7 @@ let metroBus = null
 let metroOpen = false
 let totalClicks = 0
 let freeClickTotal = 0
+let lastWasmPos = 0
 // Metrónomo libre (transporte detenido o en pausa): fase, tempo y clics pendientes.
 let freeMetro = { active: false, nextTime: 0, beat: 0, bpm: 0, speed: 0, count: 4, pending: [] }
 const LOOKAHEAD_MS = 250
@@ -489,6 +490,8 @@ export function reloadPlan(ui) {
   idx = 0; lastPos = -1; prevState = 0; anchorCtx = 0; anchorSong = 0; anchorSpeed = 1
   reloadWindow(ui, 0)
   preloadBankSamples()
+  lastWasmPos = 0
+  try { window.dispatchEvent(new Event('gb-plan')) } catch (e) {}
   console.log('GuitarBook audio reload: ' + events.length + ' eventos en ventana inicial')
 }
 
@@ -629,6 +632,7 @@ function tick(ui) {
     ui.audioTick(dt)
     const st = ui.audioState()
     wasmPos = st[0]
+    lastWasmPos = wasmPos
     state = st[1]
     speed = st[2] || 1
     metroOn = !!st[3]
@@ -720,6 +724,16 @@ function tick(ui) {
 }
 const tickPerf = { last: 0, max: 0, sum: 0, n: 0 }
 
+// Posición suave de la canción (ms) para animaciones desacopladas del render MVU:
+// mientras reproduce usa el mismo ancla de AudioContext que el scheduler; en pausa/detenido usa
+// la última posición conocida de Wasm. No modifica nada.
+function smoothPosition() {
+  if (prevState === 1 && ctx && ctx.state === 'running') {
+    return anchorSong + (ctx.currentTime - anchorCtx) * 1000 * anchorSpeed
+  }
+  return lastWasmPos
+}
+
 export function initAudio(ui) {
   reloadWindow(ui, 0)
   console.log('GuitarBook audio: ' + events.length + ' eventos en ventana inicial, ' + trackMeta.size + ' pistas')
@@ -736,6 +750,7 @@ export function initAudio(ui) {
     banks: SOUND_BANKS,
     perf: () => ({ tickLast: +tickPerf.last.toFixed(2), tickMax: +tickPerf.max.toFixed(2), tickAvg: +(tickPerf.sum / Math.max(1, tickPerf.n)).toFixed(2), tickN: tickPerf.n, voices: voices.size }),
     level: audioLevel,
+    smooth: () => ({ pos: smoothPosition(), playing: prevState === 1, speed: anchorSpeed, state: prevState }),
     tracks: tracksInfo,
     setTrackVolume,
     setTrackMute,

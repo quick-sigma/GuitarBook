@@ -15,6 +15,7 @@ reproducción sincronizada. Escrito en Blood, con interfaz web (Wasm).
 - **Lector (sheet):** pipeline `Song → Layout/Engraving → VisualTree → Render`. La vista solo se
   suscribe a la posición y resalta la nota/compás correspondiente. Nunca conduce la reproducción.
 - **UI:** Blood `pkg/ui` con `ui.web` (Wasm en navegador), patrón MVU (`draw`/`on`).
+- **Mástil (pestaña VER):** `guitarbook.fretboard` (Blood) exporta la línea de tiempo de notas y técnicas; `web/fretboard.js` la convierte en un mástil de 24 trastes animado con bucle `requestAnimationFrame` propio, desacoplado del render MVU y del scheduler de audio.
 
 ## Diagrama
 
@@ -43,6 +44,10 @@ reproducción sincronizada. Escrito en Blood, con interfaz web (Wasm).
 | [0006](adr/0006-formatos.md) | Formatos soportados y detección |
 | [0007](adr/0007-workspace-blood.md) | Paquetes del workspace y reglas de dependencia |
 | [0008](adr/0008-revision-critica.md) | **Revisión crítica**: estructura y mecanismos revisados (prevalece sobre 0002–0005 y 0007) |
+| [0009](adr/0009-menu-diccionario.md) | Menú diccionario recursivo en la barra de estado con hooks e inyección de dependencias |
+| [0010](adr/0010-tecnicas.md) | Técnicas (modificadores): datos, audible y visual en tres capas |
+| [0011](adr/0011-metronomo-y-tempo.md) | Metrónomo público y tempo configurable con slider ligado al BPM de la pista |
+| [0012](adr/0012-mastil-animado.md) | Mástil de guitarra animado (pestaña VER): dominio en Blood + motor Canvas desacoplado |
 
 > Antes de implementar, leer [CRITICA-ARQUITECTURA.md](CRITICA-ARQUITECTURA.md): riesgos y orden de ataque recomendado.
 

@@ -20,6 +20,11 @@ Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https:
   - Visible siempre en la pantalla principal: interruptor ON/OFF, luces de pulso del compás, lectura de BPM efectivo, BPM original, porcentaje de velocidad y botones −/+ (±1 BPM).
   - **Slider de 30 a 300 BPM (paso 1 BPM)**: fija el BPM exacto; está ligado al tempo de la pista, así que al acelerar la reproducción la canción avanza más rápido y al frenar avanza más lento en la misma proporción.
   - Al reproducir, el metrónomo hace clic en la rejilla de la canción (con acento en el pulso 1 y siguiendo cambios de tempo); en pausa o detenido funciona como metrónomo libre al BPM elegido.
+- **Pestaña VER — mástil de guitarra animado de 24 trastes** (capa desacoplada del render de la partitura):
+  - Se activa con la pestaña **VER** de la barra de estado y ocupa una fila compacta sobre la barra de transporte.
+  - Las notas aparecen **con anticipación** (fantasma con aro de cuenta atrás), estallan al atacarse y se conectan con la **siguiente nota mediante un arco** que crece y lleva una chispa viajera; si la siguiente nota está en otra cuerda se dibuja un conector discontinuo de cambio de cuerda.
+  - Técnicas visualizadas: bend que deforma la cuerda (con release), vibrato ondulado, armónico en rombo, tap con doble anillo, slap/pop, trill alternando trastes, trémolo, slides con flechas, palm mute, let ring, staccato, acentos, ghost y dead.
+  - Guías: números de traste 1–24, inlays, afinación, colores por cuerda, leyenda de símbolos, cabecera con `AHORA`/`SIGUE` (traste, nota y técnica), BPM y estado; en pistas de percusión muestra un aviso.
 - **Audio**:
   - Sampler propio de **SoundFont 2 (PCM 16-bit)** y **SF3 (Ogg Vorbis)** en `web/soundfont.js`, sin dependencias, con decodificación perezosa y precarga de las muestras de la canción.
   - **3 bancos** cargables desde *Sonido*: **Alta calidad** (SF2 32 MB, por defecto), **Equilibrado** (SF2 gzip 29 MB, sin pérdida) y **Ultra ligero** (SF3 4 MB).
@@ -75,15 +80,16 @@ El script de build copia los paquetes de Blood desde el checkout y aplica `scrip
 packages/core        dominio puro: score (Song, Note.mods, percusión), techniques (datos/audible/visual),
                      playback (unfold, PlaybackPlan, transporte) — sin E/S ni UI
 packages/formats     detect + adaptadores GP3–5 (gp_binary) y MusicXML (musicxml) → core
+packages/fretboard   dominio del mástil: Song + PlaybackPlan → línea de tiempo de notas/técnicas y protocolo de texto
 packages/sheet       maquetación: Song + ventana → cajas por sistema/compás/tiempo (O(1) lookups)
 packages/app         UI MVU: Model/Msg/on/draw, demo original, etiquetas de técnica, canvas
 packages/web         exportaciones Wasm (open_surface/step_surface, gb_audio_slice, gb_advance, gb_load…)
-web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, menú (signals/DI), soundfonts/
+web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, fretboard.js (mástil animado en Canvas), menú (signals/DI), soundfonts/
 scripts/             blood_build.sh (stage/test/web) y patch_host.py
-docs/                arquitectura, crítica, sonido y ADRs 0001–0011
+docs/                arquitectura, crítica, sonido y ADRs 0001–0012
 ```
 
-Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [ADR 0011](docs/adr/0011-metronomo-y-tempo.md)).
+Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [ADR 0011](docs/adr/0011-metronomo-y-tempo.md); mástil animado: [ADR 0012](docs/adr/0012-mastil-animado.md)).
 
 ## Bancos de sonido y créditos
 

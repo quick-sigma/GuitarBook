@@ -1,0 +1,112 @@
+/// Capa de dominio del mástil (desacoplada de la UI, el audio y el render):
+/// convierte la canción + plan de reproducción en una línea de tiempo de notas por pista
+/// melódica (tiempo, cuerda, traste, altura, técnicas) y la serializa como protocolo de texto
+/// para el motor de animación del frontend. Aquí no hay píxeles, arcos ni animación.
+namespace guitarbook.fretboard
+
+/// Nota concreta de una pista melódica en la línea de tiempo desplegada.
+@derive(Copy, Eq, Show)
+pub struct FretEvent {
+    pub start_ms: u64 = 0u64
+    pub end_ms: u64 = 0u64
+    /// 0 = 1.ª cuerda (Mi agudo) … 5 = 6.ª cuerda (Mi grave).
+    pub string: u8 = 0u8
+    pub fret: u8 = 0u8
+    pub midi: u8 = 0u8
+    pub mods: guitarbook.core.Modifiers = guitarbook.core.Modifiers {}
+    pub bpm: u32 = 120u32
+}
+
+/// Traste alterno del trill (0 si la nota no tiene trill). Si el formato no lo especifica
+/// (fret <= traste actual), se usa +2 trastes como aproximación visual.
+pub fn trill_fret(fret: u8, mods: guitarbook.core.Modifiers) -> u8 {
+    if mods.trill is .Some(t) {
+        if t.fret > fret { t.fret } else if fret < 23u8 { fret + 2u8 } else { fret }
+    } else { 0u8 }
+}
+
+/// Línea de tiempo de una pista melódica (sin percusión) en orden de reproducción.
+/// Las notas de cada tiempo se conservan en su orden de lectura; el orden por cuerda y los
+/// enlaces entre notas (arcos) los resuelve la capa de presentación.
+pub fn timeline(song: guitarbook.core.Song, plan: guitarbook.core.PlaybackPlan, track: u64) -> Vec<FretEvent> {
+    let out: Vec<FretEvent> = []
+    if track >= plan.track_ranges.len() { return move out }
+    let t_opt = song.tracks.get_view(track)
+    if t_opt is .None { return move out }
+    if t_opt is .Some(tr) {
+        if tr.percussion { return move out }
+    }
+    let range = plan.track_ranges[track]
+    let i = range.0
+    let end_i = range.0 + range.1
+    while i < end_i {
+        let b = plan.beats[i]
+        if !b.rest {
+            let tr_opt = song.tracks.get_view(b.track)
+            if tr_opt is .Some(trk) {
+                if !trk.percussion {
+                    let m_opt = trk.measures.get_view(b.measure)
+                    if m_opt is .Some(measure) {
+                        let beat_opt = measure.beats.get_view(b.beat)
+                        if beat_opt is .Some(beat) {
+                            let s_ms = guitarbook.core.tick_to_ms(plan, b.start_tick).to_u64()
+                            let e_ms = guitarbook.core.tick_to_ms(plan, b.start_tick + b.dur_ticks).to_u64()
+                            for note in beat.notes.view_of() {
+                                if !note.percussion {
+                                    out.push(FretEvent {
+                                        start_ms: s_ms, end_ms: e_ms, string: note.string, fret: note.fret,
+                                        midi: note.midi, mods: note.mods, bpm: b.tempo,
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    move out
+}
+
+/// Serializa la línea de tiempo como texto:
+///   H <pista> <nEventos>
+///   N <iniMs> <finMs> <cuerda> <traste> <midi> <flags> <bendCents> <bendRel> <slide> <trem> <trillFret> <bpm>
+/// donde `flags` es `Modifiers.to_bits` (mismos bits que el protocolo de audio).
+pub fn to_text(track: u64, events: [FretEvent]) -> str {
+    let text: str = ""
+    text.push("H ")
+    std.text.push_u64(mut text, track)
+    text.push(" ")
+    std.text.push_u64(mut text, events.len())
+    text.push("\n")
+    for ev in events {
+        text.push("N ")
+        std.text.push_u64(mut text, ev.start_ms)
+        text.push(" ")
+        std.text.push_u64(mut text, ev.end_ms)
+        text.push(" ")
+        std.text.push_u64(mut text, ev.string.to_u64())
+        text.push(" ")
+        std.text.push_u64(mut text, ev.fret.to_u64())
+        text.push(" ")
+        std.text.push_u64(mut text, ev.midi.to_u64())
+        text.push(" ")
+        std.text.push_u64(mut text, guitarbook.core.Modifiers.to_bits(ev.mods).to_u64())
+        text.push(" ")
+        std.text.push_u64(mut text, ev.mods.bend_cents().to_u64())
+        text.push(" ")
+        text.push(if ev.mods.bend_release() { "1" } else { "0" })
+        text.push(" ")
+        std.text.push_u64(mut text, guitarbook.core.SlideKind.code(ev.mods.slide).to_u64())
+        text.push(" ")
+        let tc: u64 = if ev.mods.tremolo is .Some(t) { guitarbook.core.TremoloSpeed.code(t).to_u64() } else { 0u64 }
+        std.text.push_u64(mut text, tc)
+        text.push(" ")
+        std.text.push_u64(mut text, trill_fret(ev.fret, ev.mods).to_u64())
+        text.push(" ")
+        std.text.push_u64(mut text, ev.bpm.to_u64())
+        text.push("\n")
+    }
+    move text
+}

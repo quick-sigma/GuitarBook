@@ -1,0 +1,68 @@
+namespace guitarbook.fretboard.tests
+
+priv fn tracks_guitar() -> Vec<guitarbook.core.Track> {
+    let tuning = guitarbook.core.standard_tuning()
+    let m1: Vec<guitarbook.core.Beat> = []
+    m1.push(guitarbook.core.Beat.single(
+        guitarbook.core.Note.with_mods(
+            guitarbook.core.Note.fretted(2u8, 5u8, tuning),
+            guitarbook.core.Modifiers { hammer: true, bend: .Some(guitarbook.core.Bend { cents: 100u16, release: true }) },
+        ), 480u64,
+    ))
+    m1.push(guitarbook.core.Beat.single(
+        guitarbook.core.Note.with_mods(
+            guitarbook.core.Note.fretted(1u8, 7u8, tuning),
+            guitarbook.core.Modifiers { harmonic: true, slide: .Shift },
+        ), 480u64,
+    ))
+    let m2: Vec<guitarbook.core.Beat> = []
+    m2.push(guitarbook.core.Beat.single(
+        guitarbook.core.Note.with_mods(
+            guitarbook.core.Note.fretted(0u8, 12u8, tuning),
+            guitarbook.core.Modifiers { trill: .Some(guitarbook.core.Trill { fret: 14u8, period: 2u8 }) },
+        ), 480u64,
+    ))
+    let measures: Vec<guitarbook.core.Measure> = []
+    measures.push(guitarbook.core.Measure { number: 1u64, beats: move m1, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    measures.push(guitarbook.core.Measure { number: 2u64, beats: move m2, tempo: 60u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Lead", instrument: "Guitar", percussion: false, tuning, measures: move measures })
+    move tracks
+}
+
+test "timeline: notas, cambio de tempo, técnicas y protocolo de texto" {
+    let tracks = tracks_guitar()
+    let song = guitarbook.core.Song { title: "F", artist: "", album: "", tempo: 120u32, tracks: move tracks }
+    let plan = guitarbook.core.unfold(song)
+    let evs = guitarbook.fretboard.timeline(song, plan, 0u64)
+    assert evs.len() == 3u64
+    // m1 a 120 BPM: negra = 500 ms
+    assert evs[0u64].start_ms == 0u64 && evs[0u64].end_ms == 500u64
+    assert evs[0u64].string == 2u8 && evs[0u64].fret == 5u8 && evs[0u64].midi == 60u8
+    assert evs[0u64].mods.hammer && evs[0u64].mods.bend_cents() == 100u16 && evs[0u64].mods.bend_release()
+    assert evs[1u64].start_ms == 500u64 && evs[1u64].end_ms == 1000u64
+    assert evs[1u64].string == 1u8 && evs[1u64].fret == 7u8 && evs[1u64].mods.harmonic
+    assert evs[1u64].mods.slide == .Shift
+    // m2 a 60 BPM: negra = 1000 ms
+    assert evs[2u64].start_ms == 1000u64 && evs[2u64].end_ms == 2000u64 && evs[2u64].bpm == 60u32
+    assert guitarbook.fretboard.trill_fret(12u8, evs[2u64].mods) == 14u8
+    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of())
+    let expected = "H 0 3\nN 0 500 2 5 60 9 100 1 0 0 0 120\nN 500 1000 1 7 66 20 0 0 1 0 0 120\nN 1000 2000 0 12 76 65536 0 0 0 0 14 60\n"
+    assert txt == expected
+}
+
+test "timeline: pista de percusión vacía, pista inexistente y trill por defecto" {
+    let tuning = guitarbook.core.standard_tuning()
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.single(guitarbook.core.Note.drum(0u8, 100u8), 480u64))
+    let ms: Vec<guitarbook.core.Measure> = []
+    ms.push(guitarbook.core.Measure { number: 1u64, beats: move m, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Drums", instrument: "Drums", percussion: true, tuning, measures: move ms })
+    let song = guitarbook.core.Song { title: "D", artist: "", album: "", tempo: 120u32, tracks: move tracks }
+    let plan = guitarbook.core.unfold(song)
+    assert guitarbook.fretboard.timeline(song, plan, 0u64).is_empty()
+    assert guitarbook.fretboard.timeline(song, plan, 5u64).is_empty()
+    assert guitarbook.fretboard.trill_fret(5u8, guitarbook.core.Modifiers {}) == 0u8
+    assert guitarbook.fretboard.trill_fret(5u8, guitarbook.core.Modifiers { trill: .Some(guitarbook.core.Trill { fret: 0u8, period: 2u8 }) }) == 7u8
+}

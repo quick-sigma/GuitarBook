@@ -21,6 +21,17 @@ if 'loadBytes(' not in s:
     audioState() {
       return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])
     },
+    fretboardPlan() {
+      return guard(() => {
+        const cap = 4 * 1024 * 1024
+        const ptr = alloc(cap)
+        try {
+          const n = e.gb_fretboard_plan(handle, ptr, cap) >>> 0
+          if (!n) return ''
+          return new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, Math.min(n, cap)))
+        } finally { e.blood_free(ptr, cap) }
+      })
+    },
     audioSlice(fromMs, toMs) {
       return guard(() => {
         const cap = 2 * 1024 * 1024
@@ -76,16 +87,39 @@ if 'metronomeToggle() {' not in s:
         "    setBpm(bpm) { return guard(() => e.gb_set_bpm(handle, bpm >>> 0)) },",
     ]) + NL
     s = s.replace(anchor, extra2 + anchor, 1)
+if 'fretboardPlan()' not in s:
+    extra3 = NL.join([
+        "    fretboardPlan() {",
+        "      return guard(() => {",
+        "        const cap = 4 * 1024 * 1024",
+        "        const ptr = alloc(cap)",
+        "        try {",
+        "          const n = e.gb_fretboard_plan(handle, ptr, cap) >>> 0",
+        "          if (!n) return ''",
+        "          return new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, Math.min(n, cap)))",
+        "        } finally { e.blood_free(ptr, cap) }",
+        "      })",
+        "    },",
+    ]) + NL
+    s = s.replace(anchor, extra3 + anchor, 1)
+if 'fretboardOn() {' not in s:
+    extra4 = NL.join([
+        "    fretboardOn() { return guard(() => e.gb_fretboard(handle) !== 0) },",
+        "    fretboardToggle() { return guard(() => e.gb_fretboard_toggle(handle) !== 0) },",
+        "    fretboardSet(on) { return guard(() => e.gb_fretboard_set(handle, on ? 1 : 0) !== 0) },",
+        "    fretboardRev() { return guard(() => e.gb_fretboard_rev(handle) >>> 0) },",
+    ]) + NL
+    s = s.replace(anchor, extra4 + anchor, 1)
 p.write_text(s)
 
-# host.js: imports de audio/fileopen + arranque tras openWindow
+# host.js: imports de audio/fileopen/fretboard + arranque tras openWindow
 p = web / 'host.js'; s = p.read_text()
 if "from './audio.js'" not in s:
     imp = "import { openWindow } from './window.js'"
     assert imp in s, 'host.js import anchor'
-    s = s.replace(imp, imp + NL + "import { initAudio, reloadPlan } from './audio.js'" + NL + "import { initFileOpen } from './fileopen.js'", 1)
+    s = s.replace(imp, imp + NL + "import { initAudio, reloadPlan } from './audio.js'" + NL + "import { initFileOpen } from './fileopen.js'" + NL + "import { initFretboard } from './fretboard.js'", 1)
     at = '  runtimeReady = true'
     assert at in s, 'host.js runtime anchor'
-    s = s.replace(at, at + NL + "  try { initAudio(ui) } catch (err) { console.warn('GuitarBook audio', err) }" + NL + "  try { initFileOpen(ui, () => reloadPlan(ui)) } catch (err) { console.warn('GuitarBook fileopen', err) }", 1)
+    s = s.replace(at, at + NL + "  try { initAudio(ui) } catch (err) { console.warn('GuitarBook audio', err) }" + NL + "  try { initFileOpen(ui, () => reloadPlan(ui)) } catch (err) { console.warn('GuitarBook fileopen', err) }" + NL + "  try { initFretboard(ui) } catch (err) { console.warn('GuitarBook fretboard', err) }", 1)
     p.write_text(s)
 print('patched host + window')

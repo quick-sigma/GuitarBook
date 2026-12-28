@@ -286,6 +286,65 @@ pub fn gb_set_bpm(handle: u64, bpm: u32) -> u32 {
     1u32
 }
 
+/// Pestaña VER: estado del panel del mástil (1 visible, 0 oculto).
+@export("gb_fretboard")
+pub fn gb_fretboard(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.fretboard { 1u32 } else { 0u32 }
+}
+
+/// Alterna el panel del mástil y reserva/libera su fila en el layout. Devuelve el estado nuevo.
+@export("gb_fretboard_toggle")
+pub fn gb_fretboard_toggle(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.fretboard = !s.model.fretboard
+    s.model.viewer_h = guitarbook.app.viewer_height(s.model.view_h, s.model.fretboard)
+    if s.model.fretboard { 1u32 } else { 0u32 }
+}
+
+/// Fija el panel del mástil (on != 0) y reserva/libera su fila. Devuelve el estado nuevo.
+@export("gb_fretboard_set")
+pub fn gb_fretboard_set(handle: u64, on: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let want = on != 0u32
+    s.model.fretboard = want
+    s.model.viewer_h = guitarbook.app.viewer_height(s.model.view_h, s.model.fretboard)
+    if want { 1u32 } else { 0u32 }
+}
+
+/// Revisión de la línea de tiempo del mástil (pista/canción): el frontend recarga el plan al cambiar.
+@export("gb_fretboard_rev")
+pub fn gb_fretboard_rev(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.fretboard_rev
+}
+
+/// Exporta la línea de tiempo del mástil de la pista seleccionada como texto:
+///   H <pista> <nEventos>
+///   N <iniMs> <finMs> <cuerda> <traste> <midi> <flags> <bendCents> <bendRel> <slide> <trem> <trillFret> <bpm>
+/// El motor de animación (web/fretboard.js) consume este protocolo; el mástil no depende del
+/// layout de la partitura ni del motor de audio.
+@export("gb_fretboard_plan")
+pub fn gb_fretboard_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let events = guitarbook.fretboard.timeline(s.model.song, s.model.plan, s.model.track)
+    let text = guitarbook.fretboard.to_text(s.model.track, events.view_of())
+    let bytes = std.bytes.of_str(text)
+    let cap = out.len()
+    let n = if bytes.len() < cap { bytes.len() } else { cap }
+    let i = 0u64
+    while i < n {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    n.to_u32()
+}
+
 /// Carga un archivo (bytes + nombre) en el modelo: parsea, reemplaza canción/plan/layout
 /// y reinicia el transporte. Devuelve 0 si ok; el detalle queda en `load_error`.
 @export("gb_load")
@@ -301,6 +360,7 @@ pub fn gb_load(handle: u64, data: [u8], name: [u8]) -> u32 {
             s.model.plan = guitarbook.core.unfold(song)
             s.model.song = move song
             s.model.track = 0u64
+            s.model.fretboard_rev += 1u32
             s.model.total_measures = total
             s.model.layout_start = 0u64
             s.model.layout = guitarbook.app.window_layout(s.model.song, s.model.view_w, 0u64, 0u64)
