@@ -1,0 +1,12 @@
+Package {
+    name: "guitarbook.app"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "guitarbook.core" },
+        Dep { name: "guitarbook.formats" },
+        Dep { name: "guitarbook.sheet" },
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.web" },
+    ]
+}

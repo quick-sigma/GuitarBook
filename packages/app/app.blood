@@ -1,0 +1,914 @@
+/// Aplicación MVU de GuitarBook (web/Wasm): reproductor de tablaturas con estética limpia.
+/// La partitura se maqueta por ventanas de WINDOW_MEASURES compases que se cargan bajo demanda
+/// (scroll o playhead), de modo que canciones muy largas no congelan la interfaz.
+namespace guitarbook.app
+
+/// Compases maquetados por ventana (≈ 4 sistemas en RAM).
+pub const WINDOW_MEASURES: u64 = 28u64
+
+/// Altura visible máxima del lector: deja sitio a cabecera, transporte y barra de estado.
+pub fn viewer_height(view_h: f32) -> f32 {
+    let h = view_h - 410.0
+    if h > 560.0 { 560.0 } else if h < 230.0 { 230.0 } else { h }
+}
+
+/// Límite de scroll vertical para la ventana actual.
+pub fn max_scroll(s: Model) -> f32 {
+    let content = s.layout.height
+    if content > s.viewer_h { content - s.viewer_h } else { 0.0 }
+}
+
+/// Ancho de la zona de partitura según el ancho de la ventana (pantalla completa).
+pub fn score_width(view_w: f32) -> f32 {
+    let w = view_w - 180.0
+    if w > 1500.0 { 1500.0 } else if w < 640.0 { 640.0 } else { w }
+}
+
+/// Maqueta la ventana de WINDOW_MEASURES compases que empieza en `start`.
+pub fn window_layout(song: guitarbook.core.Song, view_w: f32, track: u64, start: u64) -> guitarbook.sheet.SheetLayout {
+    guitarbook.sheet.build(song, guitarbook.sheet.ViewOptions {
+        width: guitarbook.app.score_width(view_w), track, start_measure: start, max_measures: WINDOW_MEASURES,
+    })
+}
+
+const TAU: f32 = 6.2831853
+
+pub struct Model {
+    pub song: guitarbook.core.Song,
+    pub plan: guitarbook.core.PlaybackPlan,
+    pub track: u64,
+    pub layout: guitarbook.sheet.SheetLayout,
+    pub transport: guitarbook.core.TransportState,
+    pub rgb: bool,
+    pub particles: bool,
+    pub looping_active: bool,
+    pub pump_id: u64 = 0u64,
+    pub view_w: f32 = 1280.0,
+    pub view_h: f32 = 840.0,
+    pub scroll_y: f32 = 0.0,
+    pub viewer_h: f32 = 360.0,
+    /// Primer compás de la ventana maquetada actualmente.
+    pub layout_start: u64 = 0u64,
+    /// Total de compases de la canción (todas las páginas).
+    pub total_measures: u64 = 0u64,
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Frame(u64)
+    TogglePlay
+    Stop
+    Restart
+    ToggleLoop
+    SetSpeed(u32)
+    SelectTrack(u64)
+    Nudge(i32)
+    ScrollBy(i32)
+    ScrollRatio(u32)
+}
+
+/// Carga la página de WINDOW_MEASURES compases que contiene `measure`.
+pub fn load_window_at(mut s: Model, measure: u64) {
+    let total = s.total_measures
+    if total == 0u64 { return }
+    let max_page = ((total - 1u64) / WINDOW_MEASURES) * WINDOW_MEASURES
+    let page = (measure / WINDOW_MEASURES) * WINDOW_MEASURES
+    let target = if page > max_page { max_page } else { page }
+    if target == s.layout_start && s.layout.measure_count > 0u64 { return }
+    s.layout_start = target
+    s.layout = guitarbook.app.window_layout(s.song, s.view_w, s.track, target)
+    s.scroll_y = 0.0
+}
+
+/// Si el compás activo (según la posición del transporte) no está en la ventana, carga su página.
+priv fn sync_window_to_position(mut s: Model) {
+    let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let ab_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
+    if ab_opt is .Some(ab) {
+        let win_end = s.layout_start + s.layout.measure_count
+        if ab.measure < s.layout_start || ab.measure >= win_end {
+            guitarbook.app.load_window_at(mut s, ab.measure)
+        }
+    }
+}
+
+pub fn Model.new() -> Model {
+    let song = guitarbook.app.demo_song()
+    let total = song.measure_count()
+    let plan = guitarbook.core.unfold(song)
+    let layout = guitarbook.app.window_layout(song, 1280.0, 0u64, 0u64)
+    Model {
+        song: move song, plan: move plan, track: 0u64, layout: move layout,
+        transport: guitarbook.core.TransportState {}, rgb: true, particles: true, looping_active: false, pump_id: 0u64,
+        view_w: 1280.0, view_h: 840.0, scroll_y: 0.0, viewer_h: guitarbook.app.viewer_height(840.0),
+        layout_start: 0u64, total_measures: total,
+    }
+}
+
+/// Construye el modelo con el tamaño real de la ventana (pantalla completa al abrir).
+pub fn Model.with_size(w: f32, h: f32) -> Model {
+    let m = Model.new()
+    if w > 200.0 {
+        m.view_w = w
+        m.layout = guitarbook.app.window_layout(m.song, w, 0u64, 0u64)
+    }
+    if h > 200.0 { m.view_h = h; m.viewer_h = guitarbook.app.viewer_height(h) }
+    m
+}
+
+/// Actualiza el estado. Los mensajes son intenciones; la lógica musical vive en `core`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Frame(id) {
+        if id != s.pump_id { return cmds }
+        // El transporte lo avanza el host con tiempo real (gb_advance); aquí solo
+        // se mantiene visible el sistema activo (cambiando de ventana si hace falta)
+        // y se programa el siguiente pulso.
+        if s.transport.state == .Playing {
+            guitarbook.app.sync_window_to_position(mut s)
+            let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let ab_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
+            if ab_opt is .Some(ab) {
+                let max_s = guitarbook.app.max_scroll(s)
+                if max_s > 0.0 {
+                    let sys_opt = guitarbook.sheet.system_of_measure(s.layout, ab.measure)
+                    if sys_opt is .Some(sys) {
+                        if sys.y < s.scroll_y {
+                            s.scroll_y = if sys.y > 4.0 { sys.y - 4.0 } else { 0.0 }
+                        } else if sys.y + guitarbook.sheet.SYSTEM_H > s.scroll_y + s.viewer_h {
+                            let target = sys.y + guitarbook.sheet.SYSTEM_H + 4.0 - s.viewer_h
+                            if target > max_s { s.scroll_y = max_s }
+                            else if target < 0.0 { s.scroll_y = 0.0 }
+                            else { s.scroll_y = target }
+                        }
+                    }
+                }
+            }
+        }
+        // Redibujo alineado al siguiente beat: la partitura es estática entre beats, así que
+        // basta un frame justo al cambiar de beat (menos carga de render, cursor sincronizado).
+        let next_ms: i64 = 250i64
+        if s.transport.state == .Playing {
+            let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let ab_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
+            if ab_opt is .Some(ab) {
+                let end_ms = guitarbook.core.tick_to_ms(s.plan, ab.start_tick + ab.dur_ticks)
+                let remain = end_ms - s.transport.position_ms
+                let spd: f64 = if s.transport.speed > 0.05 { s.transport.speed.to_f64() } else { 1.0 }
+                let wait = remain / spd
+                if wait < 16.0 { next_ms = 16i64 }
+                else if wait > 500.0 { next_ms = 500i64 }
+                else { next_ms = wait.to_i64() + 8i64 }
+            } else {
+                next_ms = 60i64
+            }
+        }
+        cmds.after(std.time.millis(next_ms), Msg.Frame(id))
+        return cmds
+    }
+    match msg {
+        .Frame(_) => {}
+        .TogglePlay => {
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.TogglePlay, s.plan)
+            s.transport = t
+            guitarbook.app.sync_window_to_position(mut s)
+        }
+        .Stop => {
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.Stop, s.plan)
+            s.transport = t
+            guitarbook.app.sync_window_to_position(mut s)
+        }
+        .Restart => {
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.Stop, s.plan)
+            let (t2, _evs2) = guitarbook.core.apply(t, guitarbook.core.Command.Play, s.plan)
+            s.transport = t2
+            guitarbook.app.sync_window_to_position(mut s)
+        }
+        .ToggleLoop => {
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.ToggleLoop, s.plan)
+            s.transport = t
+        }
+        .SetSpeed(pct) => {
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.SetSpeed(pct), s.plan)
+            s.transport = t
+        }
+        .SelectTrack(i) => {
+            if i < s.song.tracks.len() {
+                s.track = i
+                s.layout = guitarbook.app.window_layout(s.song, s.view_w, i, s.layout_start)
+                s.scroll_y = 0.0
+            }
+        }
+        .ScrollBy(dy) => {
+            let max_local = guitarbook.app.max_scroll(s)
+            let ny = s.scroll_y + dy.to_f32()
+            if ny > max_local {
+                // Fin de la ventana: cargar la siguiente página de compases.
+                let next_start = s.layout_start + s.layout.measure_count
+                if next_start < s.total_measures {
+                    s.layout_start = next_start
+                    s.layout = guitarbook.app.window_layout(s.song, s.view_w, s.track, next_start)
+                    s.scroll_y = 0.0
+                } else if ny < max_local {
+                    s.scroll_y = if ny < 0.0 { 0.0 } else { ny }
+                } else {
+                    s.scroll_y = max_local
+                }
+            } else if ny < 0.0 {
+                // Inicio de la ventana: cargar la página anterior y quedar al final de ella.
+                if s.layout_start > 0u64 {
+                    let prev = if s.layout_start >= WINDOW_MEASURES { s.layout_start - WINDOW_MEASURES } else { 0u64 }
+                    s.layout_start = prev
+                    s.layout = guitarbook.app.window_layout(s.song, s.view_w, s.track, prev)
+                    let ch = s.layout.height
+                    s.scroll_y = if ch > s.viewer_h { ch - s.viewer_h } else { 0.0 }
+                } else {
+                    s.scroll_y = 0.0
+                }
+            } else {
+                s.scroll_y = ny
+            }
+        }
+        .ScrollRatio(pm) => {
+            let total = s.total_measures
+            if total > 0u64 {
+                let pages = (total + WINDOW_MEASURES - 1u64) / WINDOW_MEASURES
+                let idx = if pages > 1u64 { (pm.to_u64() * (pages - 1u64) + 500u64) / 1000u64 } else { 0u64 }
+                guitarbook.app.load_window_at(mut s, idx * WINDOW_MEASURES)
+                s.scroll_y = 0.0
+            }
+        }
+        .Nudge(dir) => {
+            let cur = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let target = if dir > 0 {
+                cur + 1920u64
+            } else if cur > 1920u64 {
+                cur - 1920u64
+            } else { 0u64 }
+            let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.SeekTick(target), s.plan)
+            s.transport = t
+            guitarbook.app.sync_window_to_position(mut s)
+        }
+    }
+    // Reinicia el pulso de UI con un id nuevo (rápido al reproducir, lento en reposo).
+    s.pump_id += 1u64
+    let delay: i64 = if s.transport.state == .Playing { 33i64 } else { 250i64 }
+    cmds.after(std.time.millis(delay), Msg.Frame(s.pump_id))
+    cmds
+}
+
+// ————————————————————————————— Paleta —————————————————————————————
+
+priv fn col(r: u8, g: u8, b: u8, a: f32) -> ui.Color {
+    ui.Color.srgb(r, g, b, a)
+}
+
+priv fn fmt_time(ms: f64) -> str {
+    let total_s: u64 = if ms > 0.0 { (ms / 1000.0).to_u64() } else { 0u64 }
+    let m = total_s / 60u64
+    let s = total_s % 60u64
+    if s < 10u64 { "${m}:0${s}" } else { "${m}:${s}" }
+}
+
+
+/// Cuartos de tono → etiqueta de bend (¼, ½, ¾, 1, 1¼, 1½, 1¾, 2). 50 cents = 1 cuarto.
+priv fn bend_label(cents: u16) -> str {
+    let q = cents / 50u16
+    if q == 1u16 { "¼" }
+    else if q == 2u16 { "½" }
+    else if q == 3u16 { "¾" }
+    else if q == 4u16 { "1" }
+    else if q == 5u16 { "1¼" }
+    else if q == 6u16 { "1½" }
+    else if q == 7u16 { "1¾" }
+    else if q >= 8u16 { "2" }
+    else { "" }
+}
+
+/// Siguiente traste de la misma cuerda (para distinguir H de P y la dirección del slide).
+priv fn next_fret_after(track: guitarbook.core.Track, measure_idx: u64, beat_idx: u64, string_idx: u8) -> Option<u8> {
+    let m_opt = track.measures.get_view(measure_idx)
+    if m_opt is .Some(measure) {
+        let bi = beat_idx + 1u64
+        while bi < measure.beats.len() {
+            if measure.beats.get_view(bi) is .Some(b) {
+                for n in b.notes.view_of() {
+                    if n.string == string_idx { return .Some(n.fret) }
+                }
+            }
+            bi += 1u64
+        }
+        let mi = measure_idx + 1u64
+        let tries = 0u64
+        while mi < track.measures.len() && tries < 3u64 {
+            if track.measures.get_view(mi) is .Some(next_m) {
+                for b in next_m.beats.view_of() {
+                    for n in b.notes.view_of() {
+                        if n.string == string_idx { return .Some(n.fret) }
+                    }
+                }
+            }
+            mi += 1u64
+            tries += 1u64
+        }
+    }
+    .None
+}
+
+priv fn push_tok(mut s: str, tok: str) {
+    if !s.is_empty() { s.push(" ") }
+    s.push(tok)
+}
+
+/// Etiquetas de técnicas de una nota derivadas de la capa VISUAL de Modifiers.
+priv fn technique_label(note: guitarbook.core.Note, track: guitarbook.core.Track, measure_idx: u64, beat_idx: u64) -> str {
+    let v = note.mods.visual()
+    let out: str = ""
+    if v.bend is .Some(b) {
+        out.push(if b.release { "↑↓" } else { "↑" })
+        let bl = guitarbook.app.bend_label(b.cents)
+        if !bl.is_empty() { out.push(bl) }
+    }
+    if v.harmonic { push_tok(mut out, "◇") }
+    if v.slide != guitarbook.core.SlideKind.None {
+        let sym = "/"
+        if v.slide == .OutDown || v.slide == .IntoFromAbove { sym = "\\\\" }
+        else if v.slide == .Shift || v.slide == .Legato {
+            let nf = guitarbook.app.next_fret_after(track, measure_idx, beat_idx, note.string)
+            if nf is .Some(f) { if f < note.fret { sym = "\\\\" } }
+        }
+        push_tok(mut out, sym)
+    }
+    if v.legato != guitarbook.core.Legato.None {
+        let sym = "H"
+        if v.legato == .Pull { sym = "P" }
+        else if v.legato == .Hammer {
+            let nf = guitarbook.app.next_fret_after(track, measure_idx, beat_idx, note.string)
+            if nf is .Some(f) { if f < note.fret { sym = "P" } }
+        }
+        push_tok(mut out, sym)
+    }
+    if v.pluck == .Slap { push_tok(mut out, "S") }
+    else if v.pluck == .Pop { push_tok(mut out, "P") }
+    else if v.pluck == .Tap { push_tok(mut out, "T") }
+    if v.tremolo is .Some(_ts) { push_tok(mut out, "///") }
+    if v.trill is .Some(_tr) { push_tok(mut out, "tr") }
+    if v.vibrato { push_tok(mut out, "~") }
+    if v.hold == .PalmMute { push_tok(mut out, "P.M.") }
+    else if v.hold == .LetRing { push_tok(mut out, "L.R.") }
+    if v.emphasis == .Accent { push_tok(mut out, ">") }
+    else if v.emphasis == .Staccato { push_tok(mut out, "·") }
+    out
+}
+// ————————————————————————————— Dibujo canvas —————————————————————————————
+
+/// Fondo limpio: degradado oscuro, rejilla tenue y dos halos estáticos muy suaves.
+pub fn draw_bg(s: Model, width: f32, height: f32, mut c: ui.canvas.Ctx) {
+    let _ = s
+    let top = col(5u8, 8u8, 20u8, 1.0)
+    let mid = col(12u8, 16u8, 38u8, 1.0)
+    let bot = col(6u8, 9u8, 22u8, 1.0)
+    c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(width, 0.0), ui.canvas.Pt.new(width, height), top, mid, bot, 0u32)
+    c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(width, height), ui.canvas.Pt.new(0.0, height), top, bot, bot, 0u32)
+
+    // Rejilla tenue
+    let grid_ink = col(120u8, 160u8, 255u8, 0.04)
+    let gst = ui.canvas.StrokeStyle { width: 1.0, ink: grid_ink }
+    let x = 0u64
+    while x.to_f32() * 40.0 <= width {
+        let gx = x.to_f32() * 40.0
+        c.line(ui.canvas.Pt.new(gx, 0.0), ui.canvas.Pt.new(gx, height), gst)
+        x += 1u64
+    }
+    let y = 0u64
+    while y.to_f32() * 40.0 <= height {
+        let gy = y.to_f32() * 40.0
+        c.line(ui.canvas.Pt.new(0.0, gy), ui.canvas.Pt.new(width, gy), gst)
+        y += 1u64
+    }
+
+    // Halos estáticos muy tenues (sin animación ni destellos)
+    c.arc(ui.canvas.Pt.new(width - 220.0, 70.0), 150.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 110.0, ink: col(34u8, 200u8, 255u8, 0.022) })
+    c.arc(ui.canvas.Pt.new(120.0, height - 120.0), 170.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 130.0, ink: col(120u8, 110u8, 220u8, 0.022) })
+}
+
+/// Líneas de cuerda, barras de compás, puntos de tiempo y cursor del beat activo.
+/// Solo recorre sistemas visibles y, dentro de cada uno, sus compases/tiempos por rango (O(visibles)).
+pub fn draw_sheet_fx(s: Model, active: Option<guitarbook.core.PlanBeat>, viewer_h: f32, mut c: ui.canvas.Ctx) {
+    let layout = s.layout
+    let scroll_y = s.scroll_y
+    let vis_top = scroll_y - 30.0
+    let vis_bot = scroll_y + viewer_h + 30.0
+    let gap_y = 8.0
+    let line_ink = col(150u8, 172u8, 215u8, 0.30)
+    let bar_ink = col(160u8, 185u8, 235u8, 0.50)
+    let line_st = ui.canvas.StrokeStyle { width: 1.15, ink: line_ink }
+    let bar_st = ui.canvas.StrokeStyle { width: 1.5, ink: bar_ink }
+    let accent = col(34u8, 230u8, 255u8, 1.0)
+
+    for sys in layout.systems.view_of() {
+        if sys.y + sys.h >= vis_top && sys.y <= vis_bot {
+            let base_y = sys.y - scroll_y + guitarbook.sheet.STAFF_TOP
+            // Cuerdas / carriles del sistema
+            let si = 0u64
+            while si < 6u64 {
+                let y = base_y + si.to_f32() * guitarbook.sheet.STRING_GAP
+                c.line(ui.canvas.Pt.new(gap_y, y), ui.canvas.Pt.new(layout.width - gap_y, y), line_st)
+                si += 1u64
+            }
+            // Compases de este sistema
+            let mi = sys.first_measure
+            while mi <= sys.last_measure {
+                if mi >= layout.first_measure {
+                    let rel = mi - layout.first_measure
+                    if rel < layout.measures.len() {
+                        let mb = layout.measures[rel]
+                        let y0 = mb.y - scroll_y + guitarbook.sheet.STAFF_TOP
+                        let y1 = y0 + 5.0 * guitarbook.sheet.STRING_GAP
+                        c.line(ui.canvas.Pt.new(mb.x, y0), ui.canvas.Pt.new(mb.x, y1), bar_st)
+                        c.line(ui.canvas.Pt.new(mb.x + mb.w, y0), ui.canvas.Pt.new(mb.x + mb.w, y1), bar_st)
+                        // Puntos de tiempo del compás
+                        let bj = 0u64
+                        while bj < mb.beat_count {
+                            let bi = mb.first_beat + bj
+                            if bi < layout.beats.len() {
+                                let bs = layout.beats[bi]
+                                let cx = bs.x + bs.w * 0.5
+                                let cy = sys.y - scroll_y + 26.0
+                                let is_active = if active is .Some(ab) { ab.measure == mb.measure && ab.beat == bj } else { false }
+                                let is_past = if active is .Some(ab) {
+                                    mb.measure < ab.measure || (mb.measure == ab.measure && bj < ab.beat)
+                                } else { false }
+                                if is_active {
+                                    c.arc(ui.canvas.Pt.new(cx, cy), 4.6, 0.0, TAU, ui.canvas.StrokeStyle { width: 2.8, ink: accent })
+                                } else if is_past {
+                                    c.arc(ui.canvas.Pt.new(cx, cy), 2.2, 0.0, TAU, ui.canvas.StrokeStyle { width: 1.8, ink: col(130u8, 152u8, 192u8, 0.60) })
+                                } else {
+                                    c.arc(ui.canvas.Pt.new(cx, cy), 1.8, 0.0, TAU, ui.canvas.StrokeStyle { width: 1.4, ink: col(120u8, 138u8, 175u8, 0.34) })
+                                }
+                            }
+                            bj += 1u64
+                        }
+                    }
+                }
+                mi += 1u64
+            }
+        }
+    }
+
+    // Cursor del beat activo: cápsula cian translúcida con rieles finos (estática)
+    if active is .Some(ab) {
+        let slot_opt = guitarbook.sheet.beat_slot(layout, ab.measure, ab.beat)
+        if slot_opt is .Some(slot) {
+            let sys_opt = guitarbook.sheet.system_of_measure(layout, ab.measure)
+            if sys_opt is .Some(sys) {
+                if sys.y + sys.h >= vis_top && sys.y <= vis_bot {
+                    let cx = slot.x + slot.w * 0.5
+                    let top = sys.y - scroll_y + guitarbook.sheet.STAFF_TOP - 13.0
+                    let bottom = top + 5.0 * guitarbook.sheet.STRING_GAP + 26.0
+                    c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, bottom), ui.canvas.StrokeStyle {
+                        width: 24.0, ink: ui.Color.with_alpha(accent, 0.14), caps: ui.CAP_ROUND,
+                    })
+                    c.line(ui.canvas.Pt.new(cx - 11.5, top + 10.0), ui.canvas.Pt.new(cx - 11.5, bottom - 10.0), ui.canvas.StrokeStyle {
+                        width: 1.6, ink: ui.Color.with_alpha(accent, 0.85), caps: ui.CAP_ROUND,
+                    })
+                    c.line(ui.canvas.Pt.new(cx + 11.5, top + 10.0), ui.canvas.Pt.new(cx + 11.5, bottom - 10.0), ui.canvas.StrokeStyle {
+                        width: 1.6, ink: ui.Color.with_alpha(accent, 0.85), caps: ui.CAP_ROUND,
+                    })
+                }
+            }
+        }
+    }
+}
+/// Barra de scroll global por páginas: el pulgar representa la página cargada en RAM.
+pub fn draw_scrollbar(s: Model, viewer_h: f32, mut c: ui.canvas.Ctx) {
+    let cx = 8.0
+    let track_top = 4.0
+    let track_bot = viewer_h - 4.0
+    let track_len = track_bot - track_top
+    c.line(ui.canvas.Pt.new(cx, track_top), ui.canvas.Pt.new(cx, track_bot), ui.canvas.StrokeStyle {
+        width: 4.0, ink: col(150u8, 170u8, 210u8, 0.16), caps: ui.CAP_ROUND,
+    })
+    let total = s.total_measures
+    if total <= WINDOW_MEASURES || s.layout.measure_count == 0u64 { return }
+    let pages = (total + WINDOW_MEASURES - 1u64) / WINDOW_MEASURES
+    let thumb_h = {
+        let raw = track_len / pages.to_f32()
+        if raw < 26.0 { 26.0 } else if raw > track_len { track_len } else { raw }
+    }
+    let page_idx = s.layout_start / WINDOW_MEASURES
+    let denom = if pages > 1u64 { (pages - 1u64).to_f32() } else { 1.0 }
+    let ratio = page_idx.to_f32() / denom
+    let ty = track_top + (track_len - thumb_h) * ratio
+    c.line(ui.canvas.Pt.new(cx, ty), ui.canvas.Pt.new(cx, ty + thumb_h), ui.canvas.StrokeStyle {
+        width: 12.0, ink: col(34u8, 230u8, 255u8, 0.14), caps: ui.CAP_ROUND,
+    })
+    c.line(ui.canvas.Pt.new(cx, ty), ui.canvas.Pt.new(cx, ty + thumb_h), ui.canvas.StrokeStyle {
+        width: 6.0, ink: col(34u8, 230u8, 255u8, 0.9), caps: ui.CAP_ROUND,
+    })
+}
+/// Barra de progreso con perilla luminosa y marcas de compás.
+pub fn draw_progress(s: Model, mut c: ui.canvas.Ctx) {
+    let w = 340.0
+    let total = s.plan.total_ms
+    let frac: f32 = if total > 0.0 { (s.transport.position_ms / total).to_f32() } else { 0.0 }
+    let clamped = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
+    let y = 15.0
+    let x0 = 10.0
+    let x1 = w - 10.0
+    let span = x1 - x0
+    c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(x1, y), ui.canvas.StrokeStyle {
+        width: 6.0, ink: col(150u8, 170u8, 210u8, 0.18), caps: ui.CAP_ROUND,
+    })
+    // Marcas de compás (12 compases)
+    let n = s.plan.total_ticks
+    if n > 0u64 {
+        let m = 1u64
+        while m < 14u64 {
+            let tt = (s.plan.total_ticks * m) / 14u64
+            let f = guitarbook.core.tick_to_ms(s.plan, tt) / total
+            let mx = x0 + span * f.to_f32()
+            c.line(ui.canvas.Pt.new(mx, y - 4.0), ui.canvas.Pt.new(mx, y + 4.0), ui.canvas.StrokeStyle {
+                width: 1.2, ink: col(150u8, 170u8, 210u8, 0.30),
+            })
+            m += 1u64
+        }
+    }
+    if clamped > 0.004 {
+        let px = x0 + span * clamped
+        c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(px, y), ui.canvas.StrokeStyle {
+            width: 6.0, ink: col(34u8, 230u8, 255u8, 0.95), caps: ui.CAP_ROUND,
+        })
+        c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(px, y), ui.canvas.StrokeStyle {
+            width: 14.0, ink: col(34u8, 230u8, 255u8, 0.16), caps: ui.CAP_ROUND,
+        })
+    }
+    let kx = x0 + span * clamped
+    c.arc(ui.canvas.Pt.new(kx, y), 6.2, 0.0, TAU, ui.canvas.StrokeStyle { width: 3.0, ink: col(255u8, 255u8, 255u8, 1.0) })
+    c.arc(ui.canvas.Pt.new(kx, y), 10.5, 0.0, TAU, ui.canvas.StrokeStyle { width: 2.0, ink: col(255u8, 66u8, 178u8, 0.8) })
+}
+
+// ————————————————————————————— Vista —————————————————————————————
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let vp = v.vp()
+    v.key(ui.KeyIn.Char { ch: ' ' }, ui.Mods {}, Msg.TogglePlay)
+
+    let playing = s.transport.state == .Playing
+    let n_measures = s.plan.total_ticks
+    let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let active_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
+    let cur_measure: u64 = 0u64
+    let cur_beat: u64 = 0u64
+    let cur_tempo: u32 = s.song.tempo
+    let lyric_now: str = ""
+    if active_opt is .Some(ab) {
+        cur_measure = ab.measure
+        cur_beat = ab.beat
+        cur_tempo = ab.tempo
+        let tr_opt = s.song.tracks.get_view(s.track)
+        if tr_opt is .Some(track) {
+            let m_opt = track.measures.get_view(ab.measure)
+            if m_opt is .Some(measure) {
+                let bi = 0u64
+                for b in measure.beats.view_of() {
+                    if bi <= ab.beat && !b.lyric.is_empty() { lyric_now = b.lyric.clone() }
+                    bi += 1u64
+                }
+            }
+        }
+    }
+    if lyric_now.is_empty() { lyric_now = "···" }
+
+    let total_measures = if s.total_measures > 0u64 { s.total_measures } else { s.layout.measures.len() }
+    let pos_frac: f32 = if s.plan.total_ms > 0.0 { (s.transport.position_ms / s.plan.total_ms).to_f32() } else { 0.0 }
+    let time_now = fmt_time(s.transport.position_ms)
+    let time_total = fmt_time(s.plan.total_ms)
+    let speed_pct = (s.transport.speed * 100.0).to_u32()
+
+    // Estilos base
+    let root_style = v.style(ui.Style { bg: .Some(col(5u8, 7u8, 16u8, 1.0)) })
+    let pad_style = v.style(ui.Style { pad: ui.Insets.xy(40.0, 14.0) })
+    let logo_style = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_BOLD), color: .Some(col(238u8, 250u8, 255u8, 1.0)) })
+    let brand_tag = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD), color: .Some(col(120u8, 140u8, 180u8, 1.0)) })
+    let song_style = v.style(ui.Style { font: ui.Font.aligned(29.0, ui.FACE_BOLD, .Center), color: .Some(col(255u8, 255u8, 255u8, 1.0)) })
+    let artist_style = v.style(ui.Style { font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), color: .Some(col(150u8, 170u8, 205u8, 1.0)) })
+    let small_label = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), color: .Some(col(110u8, 130u8, 170u8, 1.0)) })
+    let badge_style = v.style(ui.Style {
+        bg: .Some(col(20u8, 28u8, 48u8, 0.9)), border_w: 1.0, border: .Some(col(90u8, 130u8, 200u8, 0.35)),
+        radius: 15.0, pad: ui.Insets.xy(12.0, 6.0),
+        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(190u8, 215u8, 245u8, 1.0)),
+    })
+    let badge_live = v.style(ui.Style {
+        bg: .Some(col(10u8, 50u8, 42u8, 0.9)), border_w: 1.0, border: .Some(col(90u8, 255u8, 190u8, 0.55)),
+        radius: 15.0, pad: ui.Insets.xy(12.0, 6.0),
+        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(140u8, 255u8, 215u8, 1.0)),
+    })
+
+    let pill_active = v.style(ui.Style {
+        bg: .Some(col(16u8, 58u8, 82u8, 0.95)), border_w: 1.0, border: .Some(col(34u8, 230u8, 255u8, 0.9)),
+        radius: 17.0, pad: ui.Insets.xy(14.0, 7.0),
+        font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(175u8, 248u8, 255u8, 1.0)),
+        hover_bg: .Some(col(20u8, 72u8, 100u8, 1.0)),
+    })
+    let pill_idle = v.style(ui.Style {
+        bg: .Some(col(15u8, 20u8, 36u8, 0.9)), border_w: 1.0, border: .Some(col(80u8, 105u8, 150u8, 0.35)),
+        radius: 17.0, pad: ui.Insets.xy(14.0, 7.0),
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), color: .Some(col(165u8, 182u8, 212u8, 1.0)),
+        hover_bg: .Some(col(22u8, 30u8, 52u8, 1.0)),
+    })
+    let toggle_on = v.style(ui.Style {
+        bg: .Some(col(70u8, 22u8, 74u8, 0.95)), border_w: 1.0, border: .Some(col(255u8, 66u8, 178u8, 0.9)),
+        radius: 17.0, pad: ui.Insets.xy(14.0, 7.0),
+        font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center), color: .Some(col(255u8, 185u8, 235u8, 1.0)),
+        hover_bg: .Some(col(92u8, 30u8, 96u8, 1.0)),
+    })
+
+    let card_style = v.style(ui.Style {
+        bg: .Some(col(9u8, 13u8, 26u8, 0.94)), radius: 22.0, border_w: 1.0, border: .Some(col(70u8, 110u8, 180u8, 0.32)),
+        clip_children: true, pad: ui.Insets.xy(20.0, 10.0),
+    })
+    let head_style = v.style(ui.Style { pad: ui.Insets.xy(6.0, 10.0) })
+    let head_title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(col(235u8, 244u8, 255u8, 1.0)) })
+    let head_muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(col(140u8, 158u8, 192u8, 1.0)) })
+    let head_accent = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(col(34u8, 230u8, 255u8, 1.0)) })
+    let lyric_row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0) })
+    let karaoke_style = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD), color: .Some(col(180u8, 248u8, 255u8, 1.0)) })
+    let karaoke_mark = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_BOLD), color: .Some(col(255u8, 66u8, 178u8, 1.0)) })
+    let karaoke_hint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(col(110u8, 130u8, 168u8, 1.0)) })
+    let karaoke_hint_r = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Right), color: .Some(col(110u8, 130u8, 168u8, 1.0)) })
+
+    let bar_style = v.style(ui.Style {
+        bg: .Some(col(11u8, 16u8, 32u8, 0.96)), radius: 26.0, border_w: 1.0, border: .Some(col(80u8, 120u8, 190u8, 0.36)),
+        pad: ui.Insets.xy(22.0, 10.0),
+    })
+    let play_style = v.style(ui.Style {
+        bg: .Some(col(34u8, 230u8, 255u8, 1.0)), hover_bg: .Some(col(130u8, 244u8, 255u8, 1.0)), pressed_bg: .Some(col(20u8, 170u8, 200u8, 1.0)),
+        radius: 24.0, pad: ui.Insets.all(0.0),
+        font: ui.Font.aligned(19.0, ui.FACE_BOLD, .Center), color: .Some(col(5u8, 12u8, 24u8, 1.0)),
+    })
+    let round_style = v.style(ui.Style {
+        bg: .Some(col(20u8, 28u8, 48u8, 1.0)), hover_bg: .Some(col(30u8, 42u8, 70u8, 1.0)), pressed_bg: .Some(col(14u8, 20u8, 36u8, 1.0)),
+        radius: 20.0, border_w: 1.0, border: .Some(col(90u8, 120u8, 175u8, 0.4)), pad: ui.Insets.all(0.0),
+        font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(205u8, 222u8, 245u8, 1.0)),
+    })
+    let info_main = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(col(230u8, 240u8, 255u8, 1.0)) })
+    let info_sub = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), color: .Some(col(120u8, 145u8, 188u8, 1.0)) })
+    let speed_active = v.style(ui.Style {
+        bg: .Some(col(34u8, 230u8, 255u8, 0.18)), border_w: 1.0, border: .Some(col(34u8, 230u8, 255u8, 0.85)),
+        radius: 13.0, pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(165u8, 246u8, 255u8, 1.0)),
+    })
+    let speed_idle = v.style(ui.Style {
+        bg: .Some(col(15u8, 20u8, 36u8, 0.9)), border_w: 1.0, border: .Some(col(80u8, 105u8, 150u8, 0.28)),
+        radius: 13.0, pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center), color: .Some(col(150u8, 170u8, 200u8, 1.0)),
+    })
+    let footer_style = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(col(100u8, 118u8, 152u8, 1.0)) })
+    let footer_right = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Right), color: .Some(col(100u8, 118u8, 152u8, 1.0)) })
+
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
+        v.canvas("bg", ui.Size { w: vp.w, h: vp.h }) { mut c, _ => guitarbook.app.draw_bg(s, vp.w, vp.h, mut c) }
+        v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: pad_style }) { mut v =>
+            // ——— Cabecera ———
+            v.row("header", ui.Box { h: .Fixed { pt: 58.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                v.col("brand", ui.Box { w: .Fixed { pt: 250.0 }, gap: 1.0 }) { mut v =>
+                    v.text_box("logo", "GUITARBOOK", .Fill, .Hug, logo_style)
+                    v.text_box("tag", "NEON TAB PLAYER · LECTURA", .Fill, .Hug, brand_tag)
+                }
+                v.col("title", ui.Box { w: .Fill, gap: 1.0, align: .Center }) { mut v =>
+                    v.text_box("song", s.song.title, .Fill, .Hug, song_style)
+                    v.text_box("artist", "${s.song.artist} · ${s.song.album}", .Fill, .Hug,artist_style)
+                }
+                v.row("badges", ui.Box { w: .Fixed { pt: 286.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                    v.col("bpm", ui.Box { w: .Fixed { pt: 106.0 }, align: .Center }) { mut v =>
+                        v.text_box("bpm", "${s.song.tempo} BPM", .Fill, .Hug,badge_live)
+                    }
+                    v.col("fmt", ui.Box { w: .Fixed { pt: 172.0 }, align: .Center }) { mut v =>
+                        v.text_box("fmt", "MUSICXML · GPX · GP5", .Fill, .Hug,badge_style)
+                    }
+                }
+            }
+
+            // ——— Pistas y toggles ———
+            v.row("trackbar", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("tl", "TRACKS", small_label)
+                for i in 0..s.song.tracks.len() {
+                    let active = i == s.track
+                    let pst = if active { pill_active } else { pill_idle }
+                    let tr_opt = s.song.tracks.get_view(i)
+                    if tr_opt is .Some(tr) {
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: 172.0 }, h: .Fixed { pt: 34.0 }, style: pst, align: .Center, justify: .Center }) { mut v =>
+                            v.on_click(Msg.SelectTrack(i))
+                            v.text_box("n", tr.name, .Fill, .Hug, pst)
+                        }
+                    }
+                }
+                v.space()
+            }
+
+            // ——— Tarjeta de partitura ———
+            let content_h = if s.layout.height > 10.0 { s.layout.height } else { 312.0 }
+            let viewer_h = if s.viewer_h > 80.0 { s.viewer_h } else { 360.0 }
+            let clipped = content_h > viewer_h + 0.5
+            let score_h = if clipped { viewer_h } else { content_h }
+            let scrolly = if clipped { s.scroll_y } else { 0.0 }
+            let max_s = if clipped { content_h - viewer_h } else { 0.0 }
+            if scrolly < 0.0 { scrolly = 0.0 }
+            if scrolly > max_s { scrolly = max_s }
+            let vis_top = scrolly - 30.0
+            let vis_bot = scrolly + score_h + 30.0
+            v.col("card", ui.Box { style: card_style, gap: 0.0, align: .Center }) { mut v =>
+                v.row("card-head", ui.Box { h: .Fixed { pt: 40.0 }, style: head_style, align: .Center, gap: 10.0 }) { mut v =>
+                    let tr_opt = s.song.tracks.get_view(s.track)
+                    if tr_opt is .Some(tr) {
+                        v.text("dot", "●", head_accent)
+                        v.text("tn", tr.name, head_title)
+                        v.text("ti", tr.instrument, head_muted)
+                    }
+                    v.space()
+                    v.text("tempo", "= ${cur_tempo}", head_muted)
+                    v.text("key", "E MINOR · 4/4", head_accent)
+                    v.text("pos", "COMPÁS ${cur_measure + 1u64} / ${total_measures}", head_muted)
+                }
+                v.row("score-row", ui.Box { h: .Fixed { pt: score_h }, align: .Start, gap: 0.0 }) { mut v =>
+                v.stack("score", ui.Box { w: .Fixed { pt: s.layout.width }, h: .Fixed { pt: score_h } }) { mut v =>
+                    // Texto de la partitura (números de compás, notas, marcas, letras); solo sistemas visibles
+                    let tr_opt = s.song.tracks.get_view(s.track)
+                    if tr_opt is .Some(track) {
+                        for sys in s.layout.systems.view_of() {
+                            if sys.y + guitarbook.sheet.SYSTEM_H >= vis_top && sys.y <= vis_bot {
+                                let mi = sys.first_measure
+                                while mi <= sys.last_measure {
+                                    if mi >= s.layout.first_measure {
+                                        let rel = mi - s.layout.first_measure
+                                        if rel < s.layout.measures.len() {
+                                            let m = s.layout.measures[rel]
+                                            let m_opt = track.measures.get_view(m.measure)
+                                            if m_opt is .Some(measure) {
+                                                let _ = v.paint_text("${m.number}", ui.PaintText {
+                                                    at: ui.Rect.new(m.x + 6.0, m.y - scrolly + 6.0, 46.0, 16.0),
+                                                    color: col(140u8, 158u8, 190u8, 0.95),
+                                                    font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Left),
+                                                })
+                                                if !measure.marker.is_empty() {
+                                                    let _ = v.paint_text(measure.marker, ui.PaintText {
+                                                        at: ui.Rect.new(m.x + m.w * 0.5 - 90.0, m.y - scrolly + 7.0, 180.0, 16.0),
+                                                        color: col(255u8, 190u8, 60u8, 1.0),
+                                                        font: ui.Font.aligned(11.5, ui.FACE_BOLD, .Center),
+                                                    })
+                                                }
+                                                if m.tempo > 0u32 && m.measure > 0u64 && measure.marker.is_empty() {
+                                                    let _ = v.paint_text("♩ = ${m.tempo}", ui.PaintText {
+                                                        at: ui.Rect.new(m.x + m.w * 0.5 - 45.0, m.y - scrolly + 7.0, 90.0, 16.0),
+                                                        color: col(160u8, 200u8, 255u8, 0.95),
+                                                        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center),
+                                                    })
+                                                }
+                                                let bi = 0u64
+                                                while bi < m.beat_count {
+                                                    let bs_opt = s.layout.beats.get_view(m.first_beat + bi)
+                                                    let b_opt = measure.beats.get_view(bi)
+                                                    if bs_opt is .Some(bs) {
+                                                        if b_opt is .Some(beat) {
+                                                            let is_active = if active_opt is .Some(ab) { ab.measure == m.measure && ab.beat == bi } else { false }
+                                                            if !beat.rest {
+                                                                for note in beat.notes.view_of() {
+                                                                    let ny = sys.y - scrolly + guitarbook.sheet.STAFF_TOP + note.string.to_f32() * guitarbook.sheet.STRING_GAP
+                                                                    let nx = bs.x + bs.w * 0.5
+                                                                    let vv = note.mods.visual()
+                                                                    let label = if note.percussion {
+                                                                        if note.string == 0u8 { "●" } else if note.string == 1u8 { "x" } else { "○" }
+                                                                    } else if vv.dead { "x" }
+                                                                    else if vv.ghost { "(${note.fret})" }
+                                                                    else { "${note.fret}" }
+                                                                    let nc = if is_active {
+                                                                        col(255u8, 255u8, 255u8, 1.0)
+                                                                    } else if note.percussion {
+                                                                        col(196u8, 208u8, 232u8, 1.0)
+                                                                    } else {
+                                                                        col(210u8, 222u8, 242u8, 1.0)
+                                                                    }
+                                                                    let nscale = if is_active { 1.45 } else { 1.0 }
+                                                                    let _ = v.paint_text(label, ui.PaintText {
+                                                                        at: ui.Rect.new(nx - 20.0, ny - 8.5, 40.0, 18.0),
+                                                                        color: nc,
+                                                                        font: ui.Font.aligned(14.5, ui.FACE_SEMIBOLD, .Center),
+                                                                        scale: nscale,
+                                                                    })
+                                                                    let tech = guitarbook.app.technique_label(note, track, m.measure, bi)
+                                                                    if !tech.is_empty() {
+                                                                        let _ = v.paint_text(tech, ui.PaintText {
+                                                                            at: ui.Rect.new(nx - 30.0, ny - 22.0, 60.0, 12.0),
+                                                                            color: col(140u8, 200u8, 235u8, 0.95),
+                                                                            font: ui.Font.aligned(8.5, ui.FACE_SEMIBOLD, .Center),
+                                                                        })
+                                                                    }
+                                                                }
+                                                            }
+                                                            if !beat.lyric.is_empty() {
+                                                                let lx = bs.x + bs.w * 0.5
+                                                                let ly = sys.y - scrolly + 142.0
+                                                                let is_now = if active_opt is .Some(ab) { ab.measure == m.measure && ab.beat == bi } else { false }
+                                                                let _ = v.paint_text(beat.lyric, ui.PaintText {
+                                                                    at: ui.Rect.new(lx - 45.0, ly - 8.0, 90.0, 16.0),
+                                                                    color: if is_now { col(180u8, 248u8, 255u8, 1.0) } else { col(130u8, 150u8, 188u8, 0.92) },
+                                                                    font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center),
+                                                                })
+                                                            }
+                                                        }
+                                                    }
+                                                    bi += 1u64
+                                                }
+                                            }
+                                        }
+                                    }
+                                    mi += 1u64
+                                }
+                            }
+                        }
+                    }
+                    v.canvas("fx", ui.Size { w: s.layout.width, h: score_h }) { mut c, _ => guitarbook.app.draw_sheet_fx(s, active_opt, score_h, mut c) }
+                    v.on_input { move ev =>
+                        match ev.kind {
+                            .Wheel { dy, .. } => ui.Reply.Send(Msg.ScrollBy(dy.to_i32())),
+                            _ => ui.Reply.Pass,
+                        }
+                    }
+                }
+                if clipped {
+                    v.stack("vscroll", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: score_h } }) { mut v =>
+                        v.canvas("sb", ui.Size { w: 16.0, h: score_h }) { mut c, _ => guitarbook.app.draw_scrollbar(s, score_h, mut c) }
+                        v.on_drag { e =>
+                            let hh = if e.rect.h > 1.0 { e.rect.h } else { 1.0 }
+                            let r = (e.y - e.rect.y) / hh
+                            if r < 0.0 { r = 0.0 }
+                            if r > 1.0 { r = 1.0 }
+                            .Some(Msg.ScrollRatio((r * 1000.0).to_u32()))
+                        }
+                    }
+                }
+                }
+                v.row("lyricbar", ui.Box { h: .Fixed { pt: 38.0 }, style: lyric_row, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("mark", "♪", karaoke_mark)
+                    v.col("lyricbox", ui.Box { w: .Fixed { pt: 240.0 }, align: .Start }) { mut v =>
+                        v.text_box("lyric", lyric_now, .Fill, .Hug, karaoke_style)
+                    }
+                    v.space()
+                    v.col("hintbox", ui.Box { w: .Fixed { pt: 380.0 }, align: .End }) { mut v =>
+                        v.text_box("hint", "CINTA KARAOKE · CURSOR MUSICAL", .Fill, .Hug, karaoke_hint_r)
+                    }
+                }
+            }
+
+            v.space()
+
+            // ——— Barra de transporte ———
+            v.row("transport", ui.Box { h: .Fixed { pt: 72.0 }, style: bar_style, align: .Center, gap: 12.0 }) { mut v =>
+                v.col("restart", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(Msg.Restart)
+                    v.text_box("g", "◀◀", .Fill, .Hug, round_style)
+                }
+                v.col("play", ui.Box { w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 48.0 }, style: play_style, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(Msg.TogglePlay)
+                    v.text_box("g", if playing { "❚❚" } else { "▶" }, .Fill, .Hug, play_style)
+                }
+                v.col("stop", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(Msg.Stop)
+                    v.text_box("g", "■", .Fill, .Hug, round_style)
+                }
+                let loop_style = if s.transport.looping { toggle_on } else { pill_idle }
+                v.col("loop", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 34.0 }, style: loop_style, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(Msg.ToggleLoop)
+                    v.text_box("g", "LOOP", .Fill, .Hug, loop_style)
+                }
+                v.col("info", ui.Box { w: .Fixed { pt: 128.0 }, gap: 2.0 }) { mut v =>
+                    v.text_box("time", "${time_now} / ${time_total}", .Fill, .Hug,info_main)
+                    v.text_box("sub", "BEAT ${cur_beat + 1u64} · ${speed_pct}%", .Fill, .Hug,info_sub)
+                }
+                v.canvas("progress", ui.Size { w: 300.0, h: 30.0 }) { mut c, _ => guitarbook.app.draw_progress(s, mut c) }
+                let speeds: [u32; 5] = [50u32, 75u32, 100u32, 125u32, 150u32]
+                for i in 0..5u64 {
+                    let pct = speeds[i]
+                    let active_sp = speed_pct == pct
+                    let sst = if active_sp { speed_active } else { speed_idle }
+                    let label = if pct == 50u32 { "0.5×" } else if pct == 75u32 { "0.75×" } else if pct == 100u32 { "1×" } else if pct == 125u32 { "1.25×" } else { "1.5×" }
+                    v.col_ix(100u64 + i, ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 30.0 }, style: sst, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.SetSpeed(pct))
+                        v.text_box("l", label, .Fill, .Hug, sst)
+                    }
+                }
+            }
+
+            // ——— Pie ———
+            v.row("footer", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
+                v.col("leftbox", ui.Box { w: .Fixed { pt: 620.0 }, align: .Start }) { mut v =>
+                    v.text_box("left", "BLOOD · WASM · SOLO LECTURA · DEMO ORIGINAL", .Fill, .Hug, footer_style)
+                }
+                v.space()
+                v.col("rightbox", ui.Box { w: .Fixed { pt: 520.0 }, align: .End }) { mut v =>
+                    v.text_box("right", "ESPACIO: PLAY/PAUSA", .Fill, .Hug, footer_right)
+                }
+            }
+        }
+    }
+}

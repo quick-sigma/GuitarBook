@@ -1,0 +1,7 @@
+.blood/
+target/
+node_modules/
+*.log
+.DS_Store
+prueba_art.gp3
+x-japan-*.gp3

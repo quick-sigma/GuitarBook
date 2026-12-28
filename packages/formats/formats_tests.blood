@@ -1,0 +1,71 @@
+namespace guitarbook.formats.tests
+
+priv const SAMPLE: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <work><work-title>Midnight Test</work-title></work>
+  <identification><creator type="composer">Tester</creator></identification>
+  <part-list><score-part id="P1"><part-name>Lead Guitar</part-name><midi-instrument id="P1"><midi-program>30</midi-program></midi-instrument></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <sound tempo="96"/>
+      <direction><direction-type><metronome><beat-unit>quarter</beat-unit></metronome></direction-type></direction>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations></note>
+      <note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations><lyric><text>Neon</text></lyric></note>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><notations><technical><string>5</string><fret>3</fret></technical></notations></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+test "detect reconoce MusicXML y GP5 por magic bytes" {
+    let bytes: Vec<u8> = []
+    bytes.push_str(SAMPLE)
+    assert guitarbook.formats.detect(bytes.view_of(), "test.musicxml") == .MusicXml
+    let gp: Vec<u8> = []
+    gp.push_str("FICHIER GUITAR PRO v5.00")
+    assert guitarbook.formats.detect(gp.view_of(), "song.gp5") == .Gp5
+    let gp4: Vec<u8> = []
+    gp4.push_str("FICHIER GUITAR PRO v4.06")
+    assert guitarbook.formats.detect(gp4.view_of(), "song.gp4") == .Gp4
+}
+
+test "parsea MusicXML con notas, silencio, letra, tempo y cuerda/traste" {
+    let bytes: Vec<u8> = []
+    bytes.push_str(SAMPLE)
+    let song = guitarbook.formats.musicxml.parse(bytes.view_of()) ?? {
+        assert false
+        guitarbook.core.Song {}
+    }
+    assert song.title == "Midnight Test"
+    assert song.artist == "Tester"
+    assert song.tempo == 96u32
+    assert song.tracks.len() == 1u64
+    let track = song.tracks.view_of()[0u64]
+    assert track.name == "Lead Guitar"
+    assert track.program == 30u8
+    assert track.measures.len() == 1u64
+    let measure = track.measures.view_of()[0u64]
+    assert measure.beats.len() == 4u64
+    assert measure.beats.view_of()[0u64].rest == false
+    assert measure.beats.view_of()[0u64].notes.view_of()[0u64].string == 0u8
+    assert measure.beats.view_of()[0u64].notes.view_of()[0u64].fret == 0u8
+    assert measure.beats.view_of()[1u64].rest == true
+    assert measure.beats.view_of()[2u64].notes.view_of()[0u64].fret == 3u8
+    assert measure.beats.view_of()[2u64].lyric == "Neon"
+    assert measure.beats.view_of()[3u64].dur_ticks == 960u64
+    // pitch sin <string>: se deduce cuerda/traste (E4 = cuerda 1 traste 0; G3 = cuerda 2 traste 3)
+    assert measure.beats.view_of()[2u64].notes.view_of()[0u64].string == 1u8
+}
+
+test "formatos no soportados fallan con DecodeError" {
+    let gp: Vec<u8> = []
+    gp.push_str("FICHIER GUITAR PRO v5.00")
+    let ok = try { let _ = guitarbook.formats.decode(gp.view_of(), "x.gp5")?; false } catch { _ => true }
+    assert ok
+}

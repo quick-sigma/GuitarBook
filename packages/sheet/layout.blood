@@ -1,0 +1,207 @@
+/// Motor de maquetación de la partitura (solo lectura): Song + opciones → cajas por sistema,
+/// compás y tiempo. Sin backend de dibujo. El render consulta estas cajas por (compás, tiempo).
+/// Soporta ventanas de compases ([start_measure, start_measure + max_measures)) para maquetar
+/// solo un segmento de canciones largas; las búsquedas son O(1).
+namespace guitarbook.sheet
+
+pub const STRING_GAP: f32 = 15.5
+pub const STAFF_TOP: f32 = 50.0
+pub const SYSTEM_H: f32 = 156.0
+pub const MEASURE_PAD: f32 = 14.0
+pub const LYRICS_DY: f32 = 34.0
+pub const BEAT_H: f32 = 100.0
+pub const MAX_STRINGS: u64 = 6u64
+
+pub struct ViewOptions {
+    pub width: f32 = 1120.0
+    pub track: u64 = 0u64
+    /// Primer compás de la ventana (índice global en la pista).
+    pub start_measure: u64 = 0u64
+    /// Máximo de compases a maquetar; 0 = todos.
+    pub max_measures: u64 = 0u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct BeatSlot {
+    pub measure: u64
+    pub beat: u64
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub rest: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct MeasureBox {
+    pub measure: u64
+    pub system: u64
+    pub x: f32
+    pub w: f32
+    pub y: f32
+    pub number: u64
+    pub tempo: u32
+    pub first_beat: u64
+    pub beat_count: u64
+}
+
+@derive(Copy)
+pub struct SystemBox {
+    pub index: u64
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub first_measure: u64
+    pub last_measure: u64
+}
+
+pub struct SheetLayout {
+    pub systems: Vec<SystemBox>
+    pub measures: Vec<MeasureBox>
+    pub beats: Vec<BeatSlot>
+    pub height: f32
+    pub width: f32
+    pub strings: u64
+    /// Índice global del primer compás de esta ventana.
+    pub first_measure: u64
+    /// Número de compases maquetados en esta ventana.
+    pub measure_count: u64
+}
+
+priv fn slot_width(dur_ticks: u64) -> f32 {
+    if dur_ticks >= 1920u64 { 64.0 }
+    else if dur_ticks >= 960u64 { 46.0 }
+    else if dur_ticks >= 480u64 { 30.0 }
+    else if dur_ticks >= 240u64 { 24.0 }
+    else { 20.0 }
+}
+
+priv fn empty_layout(width: f32) -> SheetLayout {
+    SheetLayout {
+        systems: [], measures: [], beats: [], height: 0.0, width, strings: 6u64,
+        first_measure: 0u64, measure_count: 0u64,
+    }
+}
+
+/// Maqueta los compases [start_measure, start_measure + max_measures) de la pista elegida en
+/// sistemas que caben en `opts.width`. Con max_measures = 0 maqueta todos.
+pub fn build(song: guitarbook.core.Song, opts: ViewOptions) -> SheetLayout {
+    let width = if opts.width > 200.0 { opts.width } else { 1120.0 }
+    if song.tracks.is_empty() { return empty_layout(width) }
+    let idx = opts.track
+    if idx >= song.tracks.len() { return empty_layout(width) }
+    let track_opt = song.tracks.get_view(idx)
+    if track_opt is .None { return empty_layout(width) }
+    let track = track_opt ?? song.tracks.get_view(idx) ?? return empty_layout(width)
+    let total = track.measures.len()
+    if total == 0u64 { return empty_layout(width) }
+    let start = if opts.start_measure < total { opts.start_measure } else { return empty_layout(width) }
+    let end: u64 = if opts.max_measures > 0u64 {
+        if start + opts.max_measures < total { start + opts.max_measures } else { total }
+    } else { total }
+
+    let systems: Vec<SystemBox> = []
+    let measures: Vec<MeasureBox> = []
+    let beats: Vec<BeatSlot> = []
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let sys_index: u64 = 0u64
+    let first_in_sys: u64 = start
+    let mi = start
+    while mi < end {
+        let m_opt = track.measures.get_view(mi)
+        if m_opt is .Some(measure) {
+            let mw: f32 = MEASURE_PAD * 2.0
+            for b in measure.beats.view_of() { mw += slot_width(b.dur_ticks) }
+            let mwidth = if mw < 92.0 { 92.0 } else { mw }
+            if x > 0.0 && x + mwidth > width {
+                if systems.len() > 0u64 {
+                    let last_i = systems.len() - 1u64
+                    let prev = systems[last_i]
+                    systems[last_i] = SystemBox {
+                        index: prev.index, x: prev.x, y: prev.y, w: width, h: SYSTEM_H,
+                        first_measure: prev.first_measure, last_measure: mi - 1u64,
+                    }
+                }
+                y += SYSTEM_H
+                x = 0.0
+                sys_index += 1u64
+                first_in_sys = mi
+            }
+            if x == 0.0 {
+                systems.push(SystemBox {
+                    index: sys_index, x: 0.0, y, w: width, h: SYSTEM_H,
+                    first_measure: first_in_sys, last_measure: mi,
+                })
+            }
+            let first_beat = beats.len()
+            let sx: f32 = x + MEASURE_PAD
+            let bi = 0u64
+            for b in measure.beats.view_of() {
+                let sw = slot_width(b.dur_ticks)
+                beats.push(BeatSlot {
+                    measure: mi, beat: bi, x: sx, y: y + STAFF_TOP - 18.0, w: sw, h: BEAT_H, rest: b.rest,
+                })
+                sx += sw
+                bi += 1u64
+            }
+            let beat_count = beats.len() - first_beat
+            measures.push(MeasureBox {
+                measure: mi, system: sys_index, x, w: mwidth, y,
+                number: measure.number, tempo: measure.tempo,
+                first_beat, beat_count,
+            })
+            x += mwidth
+        }
+        mi += 1u64
+    }
+    if systems.len() > 0u64 {
+        let last_i = systems.len() - 1u64
+        let prev = systems[last_i]
+        systems[last_i] = SystemBox {
+            index: prev.index, x: prev.x, y: prev.y, w: width, h: SYSTEM_H,
+            first_measure: prev.first_measure, last_measure: if mi > start { mi - 1u64 } else { start },
+        }
+    }
+    let height = y + SYSTEM_H
+    SheetLayout {
+        systems: move systems, measures: move measures, beats: move beats,
+        height, width, strings: 6u64, first_measure: start, measure_count: mi - start,
+    }
+}
+
+/// Caja de un tiempo (compás, índice de tiempo), O(1).
+pub fn beat_slot(layout: SheetLayout, measure: u64, beat: u64) -> Option<BeatSlot> {
+    let mb_opt = measure_box(layout, measure)
+    if mb_opt is .Some(mb) {
+        if beat < mb.beat_count {
+            return .Some(layout.beats[mb.first_beat + beat])
+        }
+    }
+    .None
+}
+
+/// Caja de un compás, O(1).
+pub fn measure_box(layout: SheetLayout, measure: u64) -> Option<MeasureBox> {
+    if measure < layout.first_measure { return .None }
+    let rel = measure - layout.first_measure
+    if rel >= layout.measures.len() { return .None }
+    .Some(layout.measures[rel])
+}
+
+/// Sistema que contiene un compás, O(1).
+pub fn system_of_measure(layout: SheetLayout, measure: u64) -> Option<SystemBox> {
+    if measure_box(layout, measure) is .Some(mb) {
+        if mb.system < layout.systems.len() {
+            return .Some(layout.systems[mb.system])
+        }
+    }
+    .None
+}
+
+/// Y de la línea de una cuerda/carril dentro de un sistema.
+pub fn string_y(sys: SystemBox, string: u64) -> f32 {
+    let s = if string < MAX_STRINGS { string } else { MAX_STRINGS - 1u64 }
+    sys.y + STAFF_TOP + s.to_f32() * STRING_GAP
+}

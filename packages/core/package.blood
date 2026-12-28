@@ -1,0 +1,5 @@
+Package {
+    name: "guitarbook.core"
+    src: "."
+    caps: []
+}

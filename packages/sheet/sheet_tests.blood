@@ -1,0 +1,45 @@
+namespace guitarbook.sheet.tests
+
+priv fn song_with(n_measures: u64) -> guitarbook.core.Song {
+    let tuning = guitarbook.core.standard_tuning()
+    let measures: Vec<guitarbook.core.Measure> = []
+    for i in 0..n_measures {
+        let b: Vec<guitarbook.core.Beat> = []
+        b.push(guitarbook.core.Beat.single(guitarbook.core.Note.fretted(0u8, (i % 5u64).to_u8(), tuning), 480u64))
+        b.push(guitarbook.core.Beat.empty(480u64))
+        b.push(guitarbook.core.Beat.single(guitarbook.core.Note.fretted(1u8, 2u8, tuning), 480u64))
+        b.push(guitarbook.core.Beat.empty(480u64))
+        measures.push(guitarbook.core.Measure { number: i + 1u64, beats: move b, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    }
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Lead", instrument: "Guitar", percussion: false, tuning, measures: move measures })
+    guitarbook.core.Song { title: "T", artist: "A", album: "", tempo: 120u32, tracks: move tracks }
+}
+
+test "layout reparte compases en sistemas y conserva todos los tiempos" {
+    let song = song_with(12u64)
+    let l = guitarbook.sheet.build(song, guitarbook.sheet.ViewOptions { width: 700.0, track: 0u64 })
+    assert l.measures.len() == 12u64
+    assert l.systems.len() > 1u64
+    assert l.beats.len() == 48u64
+    assert l.height > 0.0
+    let first = guitarbook.sheet.beat_slot(l, 0u64, 2u64)
+    if first is .Some(b) {
+        assert b.rest == false
+        assert b.w > 0.0
+    } else { assert false }
+    let rest = guitarbook.sheet.beat_slot(l, 0u64, 1u64)
+    if rest is .Some(b) { assert b.rest } else { assert false }
+}
+
+test "sistemas no se solapan y las cajas caben en su ancho" {
+    let song = song_with(9u64)
+    let l = guitarbook.sheet.build(song, guitarbook.sheet.ViewOptions { width: 600.0, track: 0u64 })
+    for m in l.measures.view_of() {
+        assert m.x >= 0.0
+        assert m.x + m.w <= 600.5
+    }
+    for i in 1..l.systems.len() {
+        assert l.systems[i].y > l.systems[i - 1u64].y
+    }
+}

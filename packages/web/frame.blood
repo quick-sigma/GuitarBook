@@ -1,0 +1,395 @@
+/// Exportaciones Wasm de GuitarBook: envuelven la app MVU sobre `ui.web.Surface`.
+namespace guitarbook.web
+
+struct State {
+    model: guitarbook.app.Model
+    surface: ui.web.Surface<guitarbook.app.Msg>
+    load_error: str = ""
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    std.hot.box_new<State>(State {
+        model: guitarbook.app.Model.with_size(width, height)
+        surface: ui.web.Surface.open<guitarbook.app.Msg>(width, height, reduced)
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<State>(handle)
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, guitarbook.app.draw, guitarbook.app.on)
+    ui.web.write_header(h, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, guitarbook.app.draw, guitarbook.app.on)
+}
+
+// Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
+// (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}
+
+// ————————————————————————— Audio: el plan y el reloj salen de Wasm; el sonido vive en JS —————————————————————————
+
+/// Serializa el plan de reproducción como texto:
+/// T pista programaGM esPercusion / N iniMs finMs midi vel pista cuerdaCarril esPercusion.
+@export("gb_audio_plan")
+pub fn gb_audio_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text: str = ""
+    let ti = 0u64
+    while ti < s.model.song.tracks.len() {
+        let t_opt = s.model.song.tracks.get_view(ti)
+        if t_opt is .Some(track) {
+            text.push("T ")
+            std.text.push_u64(mut text, ti)
+            text.push(" ")
+            std.text.push_u64(mut text, track.program.to_u64())
+            text.push(" ")
+            text.push(if track.percussion { "1" } else { "0" })
+            text.push(" ")
+            text.push(track.name.clone())
+            text.push("\n")
+        }
+        ti += 1u64
+    }
+    for b in s.model.plan.beats.view_of() {
+        if !b.rest {
+            let start_ms = guitarbook.core.tick_to_ms(s.model.plan, b.start_tick).to_u64()
+            let end_ms = guitarbook.core.tick_to_ms(s.model.plan, b.start_tick + b.dur_ticks).to_u64()
+            let t_opt = s.model.song.tracks.get_view(b.track)
+            if t_opt is .Some(track) {
+                let m_opt = track.measures.get_view(b.measure)
+                if m_opt is .Some(measure) {
+                    let beat_opt = measure.beats.get_view(b.beat)
+                    if beat_opt is .Some(beat) {
+                        for note in beat.notes.view_of() {
+                            text.push("N ")
+                            std.text.push_u64(mut text, start_ms)
+                            text.push(" ")
+                            std.text.push_u64(mut text, end_ms)
+                            text.push(" ")
+                            std.text.push_u64(mut text, note.midi.to_u64())
+                            text.push(" ")
+                            std.text.push_u64(mut text, note.velocity.to_u64())
+                            text.push(" ")
+                            std.text.push_u64(mut text, b.track)
+                            text.push(" ")
+                            std.text.push_u64(mut text, note.string.to_u64())
+                            text.push(" ")
+                            text.push(if note.percussion { "1" } else { "0" })
+                            text.push("\n")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let bytes = std.bytes.of_str(text)
+    let cap = out.len()
+    let n = if bytes.len() < cap { bytes.len() } else { cap }
+    let i = 0u64
+    while i < n {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    n.to_u32()
+}
+
+/// Posición actual del transporte en milisegundos de canción.
+@export("gb_position")
+pub fn gb_position(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.position_ms
+}
+
+/// Estado del transporte: 0 detenido, 1 reproduciendo, 2 en pausa.
+@export("gb_state")
+pub fn gb_state(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.transport.state == .Playing { 1u32 } else if s.model.transport.state == .Paused { 2u32 } else { 0u32 }
+}
+
+/// Velocidad actual del transporte (1.0 = original).
+@export("gb_speed")
+pub fn gb_speed(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.speed
+}
+
+/// Carga un archivo (bytes + nombre) en el modelo: parsea, reemplaza canción/plan/layout
+/// y reinicia el transporte. Devuelve 0 si ok; el detalle queda en `load_error`.
+@export("gb_load")
+pub fn gb_load(handle: u64, data: [u8], name: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 1u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let filename: str = try { std.text.from_utf8_slice(name)? } catch { _ => "" }
+    let result = try guitarbook.formats.decode(data, filename)
+    match move result {
+        .Ok(song) => {
+            s.load_error = ""
+            let total = song.measure_count()
+            s.model.plan = guitarbook.core.unfold(song)
+            s.model.song = move song
+            s.model.track = 0u64
+            s.model.total_measures = total
+            s.model.layout_start = 0u64
+            s.model.layout = guitarbook.app.window_layout(s.model.song, s.model.view_w, 0u64, 0u64)
+            s.model.transport = guitarbook.core.TransportState {}
+            s.model.scroll_y = 0.0
+            return 0u32
+        }
+        .Err(e) => {
+            s.load_error = e.message.clone()
+            return 1u32
+        }
+    }
+}
+
+/// Copia el último error de carga (si hay) al buffer del host.
+@export("gb_load_error")
+pub fn gb_load_error(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let bytes = std.bytes.of_str(s.load_error)
+    let cap = out.len()
+    let n = if bytes.len() < cap { bytes.len() } else { cap }
+    let i = 0u64
+    while i < n {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    n.to_u32()
+}
+
+/// Alterna play/pausa desde el host (menú Reproducción). Devuelve 1 si se aplicó.
+@export("gb_toggle_play")
+pub fn gb_toggle_play(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let (t, _evs) = guitarbook.core.apply(s.model.transport, guitarbook.core.Command.TogglePlay, s.model.plan)
+    s.model.transport = t
+    1u32
+}
+
+/// Fija la velocidad (porcentaje) desde el host. Devuelve 1 si se aplicó.
+@export("gb_set_speed")
+pub fn gb_set_speed(handle: u64, pct: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let (t, _evs) = guitarbook.core.apply(s.model.transport, guitarbook.core.Command.SetSpeed(pct), s.model.plan)
+    s.model.transport = t
+    1u32
+}
+
+/// Avanza el transporte con tiempo real transcurrido (ms), llamado por el host a ~50 Hz.
+/// Devuelve el estado: 0 detenido, 1 reproduciendo, 2 en pausa.
+@export("gb_advance")
+pub fn gb_advance(handle: u64, dt_ms: f64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let (t, _evs) = guitarbook.core.advance(s.model.transport, dt_ms, s.model.plan)
+    s.model.transport = t
+    if t.state == .Playing { 1u32 } else if t.state == .Paused { 2u32 } else { 0u32 }
+}
+
+/// Exporta el plan de audio de una ventana temporal [from_ms, to_ms) como texto:
+/// líneas T (pista, programa GM, esPercusión) y N (iniMs finMs midi vel pista cuerda/carril esPerc).
+/// El reproductor JS pide ventanas de ~20 s bajo demanda (no se serializa la canción entera).
+@export("gb_audio_slice")
+pub fn gb_audio_slice(handle: u64, from_ms: f64, to_ms: f64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text: str = ""
+    let ti = 0u64
+    while ti < s.model.song.tracks.len() {
+        let t_opt = s.model.song.tracks.get_view(ti)
+        if t_opt is .Some(track) {
+            text.push("T ")
+            std.text.push_u64(mut text, ti)
+            text.push(" ")
+            std.text.push_u64(mut text, track.program.to_u64())
+            text.push(" ")
+            text.push(if track.percussion { "1" } else { "0" })
+            text.push(" ")
+            text.push(track.name.clone())
+            text.push("\n")
+        }
+        ti += 1u64
+    }
+    let plan = s.model.plan
+    let from_tick = guitarbook.core.ms_to_tick(plan, from_ms)
+    let to_tick = guitarbook.core.ms_to_tick(plan, to_ms)
+    for b in plan.beats.view_of() {
+        if !b.rest {
+            let b_end = b.start_tick + b.dur_ticks
+            if b_end > from_tick && b.start_tick < to_tick {
+                let start_ms = guitarbook.core.tick_to_ms(plan, b.start_tick).to_u64()
+                let end_ms = guitarbook.core.tick_to_ms(plan, b_end).to_u64()
+                let t_opt = s.model.song.tracks.get_view(b.track)
+                if t_opt is .Some(track) {
+                    let m_opt = track.measures.get_view(b.measure)
+                    if m_opt is .Some(measure) {
+                        let beat_opt = measure.beats.get_view(b.beat)
+                        if beat_opt is .Some(beat) {
+                            for note in beat.notes.view_of() {
+                                text.push("N ")
+                                std.text.push_u64(mut text, start_ms)
+                                text.push(" ")
+                                std.text.push_u64(mut text, end_ms)
+                                text.push(" ")
+                                std.text.push_u64(mut text, note.midi.to_u64())
+                                text.push(" ")
+                                std.text.push_u64(mut text, note.velocity.to_u64())
+                                text.push(" ")
+                                std.text.push_u64(mut text, b.track)
+                                text.push(" ")
+                                std.text.push_u64(mut text, note.string.to_u64())
+                                text.push(" ")
+                                text.push(if note.percussion { "1" } else { "0" })
+                                text.push(" ")
+                                std.text.push_u64(mut text, guitarbook.core.Modifiers.to_bits(note.mods).to_u64())
+                                text.push(" ")
+                                std.text.push_u64(mut text, note.mods.bend_cents().to_u64())
+                                text.push(" ")
+                                text.push(if note.mods.bend_release() { "1" } else { "0" })
+                                text.push(" ")
+                                std.text.push_u64(mut text, guitarbook.core.SlideKind.code(note.mods.slide).to_u64())
+                                text.push(" ")
+                                let trem_code: u64 = if note.mods.tremolo is .Some(t) { guitarbook.core.TremoloSpeed.code(t).to_u64() } else { 0u64 }
+                                std.text.push_u64(mut text, trem_code)
+                                text.push(" ")
+                                let trill_delta: u64 = if note.mods.trill is .Some(t) { if t.fret > note.fret { (t.fret - note.fret).to_u64() } else { 2u64 } } else { 0u64 }
+                                std.text.push_u64(mut text, trill_delta)
+                                text.push(" ")
+                                std.text.push_u64(mut text, b.tempo.to_u64())
+                                text.push("\n")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let bytes = std.bytes.of_str(text)
+    let cap = out.len()
+    let n = if bytes.len() < cap { bytes.len() } else { cap }
+    let i = 0u64
+    while i < n {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    n.to_u32()
+}

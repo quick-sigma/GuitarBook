@@ -1,0 +1,836 @@
+/// Adaptador binario Guitar Pro 3/4/5 → Song canónico (solo lectura).
+/// Layout según la especificación pública del formato (lectores de referencia
+/// alphaTab/PyGuitarPro): version byte-size-string(30), info, canales MIDI (64),
+/// measure headers, tracks, measures (voz 1; GP5 añade voz 2 y byte final).
+namespace guitarbook.formats.gpbinary
+
+pub struct Reader {
+    pub data: [u8]
+    pub pos: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Ver {
+    pub major: u64
+    pub minor: u64
+}
+
+priv fn eof_err() -> guitarbook.formats.DecodeError {
+    guitarbook.formats.DecodeError { code: guitarbook.formats.ERR_MALFORMED, message: "GP: fin de archivo inesperado" }
+}
+
+priv fn bad_err(msg: str) -> guitarbook.formats.DecodeError {
+    guitarbook.formats.DecodeError { code: guitarbook.formats.ERR_MALFORMED, message: msg.clone() }
+}
+
+priv fn need(mut r: Reader, n: u64) -> bool {
+    r.pos + n <= r.data.len()
+}
+
+priv fn rd_u8(mut r: Reader) -> u8 fails { guitarbook.formats.DecodeError } {
+    if r.pos >= r.data.len() { fail eof_err() }
+    let b = r.data[r.pos]
+    r.pos += 1u64
+    b
+}
+
+priv fn rd_i8(mut r: Reader) -> i64 fails { guitarbook.formats.DecodeError } {
+    let b = rd_u8(mut r)?
+    if b > 127u8 { b.to_i64() - 256i64 } else { b.to_i64() }
+}
+
+priv fn rd_i16(mut r: Reader) -> i64 fails { guitarbook.formats.DecodeError } {
+    let lo = rd_u8(mut r)?.to_u64()
+    let hi = rd_u8(mut r)?.to_u64()
+    let u = lo | (hi << 8u64)
+    if u >= 32768u64 { u.to_i64() - 65536i64 } else { u.to_i64() }
+}
+
+priv fn rd_i32(mut r: Reader) -> i64 fails { guitarbook.formats.DecodeError } {
+    let b0 = rd_u8(mut r)?.to_u64()
+    let b1 = rd_u8(mut r)?.to_u64()
+    let b2 = rd_u8(mut r)?.to_u64()
+    let b3 = rd_u8(mut r)?.to_u64()
+    let u = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
+    if u >= 2147483648u64 { u.to_i64() - 4294967296i64 } else { u.to_i64() }
+}
+
+priv fn skip(mut r: Reader, n: u64) -> () fails { guitarbook.formats.DecodeError } {
+    if !need(mut r, n) { fail eof_err() }
+    r.pos += n
+}
+
+priv fn decode_latin1(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        if b < 128u8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte((192u64 | (b.to_u64() >> 6u64)).to_u8())
+            out.push_byte((128u64 | (b.to_u64() & 63u64)).to_u8())
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+priv fn rd_byte_size_str(mut r: Reader, count: u64) -> str fails { guitarbook.formats.DecodeError } {
+    let len_b = rd_u8(mut r)?.to_u64()
+    if !need(mut r, count) { fail eof_err() }
+    let take = if len_b < count { len_b } else { count }
+    let s = decode_latin1(r.data[r.pos..r.pos + take])
+    r.pos += count
+    s
+}
+
+priv fn rd_int_byte_str(mut r: Reader) -> str fails { guitarbook.formats.DecodeError } {
+    let total = rd_i32(mut r)?
+    if total < 1i64 { fail bad_err("GP: tamaño de texto inválido") }
+    rd_byte_size_str(mut r, (total - 1i64).to_u64())?
+}
+
+priv fn rd_int_size_str(mut r: Reader) -> str fails { guitarbook.formats.DecodeError } {
+    let count = rd_i32(mut r)?
+    if count < 0i64 { fail bad_err("GP: tamaño de texto inválido") }
+    let n = count.to_u64()
+    if !need(mut r, n) { fail eof_err() }
+    let s = decode_latin1(r.data[r.pos..r.pos + n])
+    r.pos += n
+    s
+}
+
+priv fn rd_color(mut r: Reader) -> () fails { guitarbook.formats.DecodeError } {
+    skip(mut r, 4u64)?
+}
+
+priv fn parse_version(s: str) -> Ver {
+    let n = s.len()
+    let start: u64 = 0u64
+    let i = 0u64
+    while i < n {
+        if s.byte(i) == 'v' {
+            start = i + 1u64
+            break
+        }
+        i += 1u64
+    }
+    if start >= n { return Ver { major: 5u64, minor: 0u64 } }
+    let major_end = start
+    while major_end < n && s.byte(major_end) >= '0' && s.byte(major_end) <= '9' { major_end += 1u64 }
+    let major_s = if major_end > start { s[start..major_end] } else { "5" }
+    let major: u64 = try { std.num.parse_u64(major_s)? } catch { _ => 5u64 }
+    let minor: u64 = 0u64
+    if major_end < n && s.byte(major_end) == '.' {
+        let ms = major_end + 1u64
+        let me = ms
+        while me < n && s.byte(me) >= '0' && s.byte(me) <= '9' { me += 1u64 }
+        if me > ms {
+            minor = try { std.num.parse_u64(s[ms..me])? } catch { _ => 0u64 }
+        }
+    }
+    Ver { major, minor }
+}
+
+/// Nombre de instrumento GM para la cabecera de pista.
+pub fn gm_name(program: u8, percussion: bool) -> str {
+    if percussion { return "Drum Kit" }
+    let p = program.to_u64()
+    if p == 24u64 { "Acoustic Guitar (nylon)" }
+    else if p == 25u64 { "Acoustic Guitar (steel)" }
+    else if p == 26u64 { "Jazz Guitar" }
+    else if p == 27u64 { "Clean Guitar" }
+    else if p == 28u64 { "Muted Guitar" }
+    else if p == 29u64 { "Overdrive Guitar" }
+    else if p == 30u64 { "Distortion Guitar" }
+    else if p == 31u64 { "Guitar Harmonics" }
+    else if p < 8u64 { "Piano" }
+    else if p < 16u64 { "Percusión cromática" }
+    else if p < 24u64 { "Órgano" }
+    else if p < 40u64 { "Bajo" }
+    else if p < 48u64 { "Cuerdas" }
+    else if p < 56u64 { "Conjunto" }
+    else if p < 64u64 { "Metales" }
+    else if p < 72u64 { "Vientos" }
+    else if p < 80u64 { "Flauta" }
+    else if p < 88u64 { "Lead sintético" }
+    else if p < 96u64 { "Pad sintético" }
+    else if p < 104u64 { "FX sintético" }
+    else if p < 112u64 { "Étnico" }
+    else if p < 120u64 { "Percusivo" }
+    else { "Efectos de sonido" }
+}
+
+/// Lee los 64 canales MIDI; devuelve el instrumento (programa) de cada uno.
+priv fn read_channels(mut r: Reader) -> Vec<i64> fails { guitarbook.formats.DecodeError } {
+    let out: Vec<i64> = []
+    let i = 0u64
+    while i < 64u64 {
+        out.push(rd_i32(mut r)?)
+        skip(mut r, 8u64)?
+        i += 1u64
+    }
+    out
+}
+
+priv fn read_rse_instrument(mut r: Reader, is50: bool) -> () fails { guitarbook.formats.DecodeError } {
+    let a = rd_i32(mut r)?
+    let b = rd_i32(mut r)?
+    let c = rd_i32(mut r)?
+    let _ = a
+    let _ = b
+    let _ = c
+    if is50 {
+        let _ = rd_i16(mut r)?
+        skip(mut r, 1u64)?
+    } else {
+        let _ = rd_i32(mut r)?
+    }
+    ()
+}
+
+priv struct Hdr {
+    pub marker: str
+    pub repeat_start: bool
+    pub repeat_end: bool
+}
+
+priv fn read_headers(mut r: Reader, ver: Ver, count: u64) -> Vec<Hdr> fails { guitarbook.formats.DecodeError } {
+    let is5 = ver.major >= 5u64
+    let out: Vec<Hdr> = []
+    let idx = 0u64
+    while idx < count {
+        if is5 && idx > 0u64 { skip(mut r, 1u64)? }
+        let flags = rd_u8(mut r)?
+        if (flags & 1u8) != 0u8 { let _ = rd_i8(mut r)? }
+        if (flags & 2u8) != 0u8 { let _ = rd_i8(mut r)? }
+        let repeat_start = (flags & 4u8) != 0u8
+        let repeat_end = false
+        if (flags & 8u8) != 0u8 { let _ = rd_i8(mut r)?; repeat_end = true }
+        let marker: str = ""
+        if is5 {
+            if (flags & 32u8) != 0u8 { marker = rd_int_byte_str(mut r)?; rd_color(mut r)? }
+            if (flags & 64u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+            if (flags & 16u8) != 0u8 { let _ = rd_u8(mut r)? }
+            if (flags & 3u8) != 0u8 { skip(mut r, 4u64)? }
+            if (flags & 16u8) == 0u8 { skip(mut r, 1u64)? }
+            let _ = rd_u8(mut r)?
+        } else {
+            if (flags & 16u8) != 0u8 { let _ = rd_u8(mut r)? }
+            if (flags & 32u8) != 0u8 { marker = rd_int_byte_str(mut r)?; rd_color(mut r)? }
+            if (flags & 64u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+        }
+        out.push(Hdr { marker: marker.clone(), repeat_start, repeat_end })
+        idx += 1u64
+    }
+    out
+}
+
+priv struct TrackInfo {
+    pub name: str
+    pub program: u8
+    pub percussion: bool
+    pub tuning: [u8; 6]
+    pub string_count: u64
+}
+
+priv fn read_tracks(mut r: Reader, ver: Ver, count: u64, channels: Vec<i64>) -> Vec<TrackInfo> fails { guitarbook.formats.DecodeError } {
+    let is5 = ver.major >= 5u64
+    let is50 = ver.major == 5u64 && ver.minor == 0u64
+    let gt50 = ver.major > 5u64 || (ver.major == 5u64 && ver.minor > 0u64)
+    let out: Vec<TrackInfo> = []
+    let t = 0u64
+    while t < count {
+        if is5 && (t == 0u64 || is50) { skip(mut r, 1u64)? }
+        let flags = rd_u8(mut r)?
+        let percussion = (flags & 1u8) != 0u8
+        let name = rd_byte_size_str(mut r, 40u64)?
+        let scount_raw = rd_i32(mut r)?
+        let scount: u64 = if scount_raw < 0i64 { 0u64 } else if scount_raw > 7i64 { 7u64 } else { scount_raw.to_u64() }
+        let tuning: [u8; 6] = [64u8, 59u8, 55u8, 50u8, 45u8, 40u8]
+        let ti = 0u64
+        while ti < 7u64 {
+            let tv = rd_i32(mut r)?
+            if ti < scount && ti < 6u64 {
+                tuning[ti] = if tv < 0i64 { 0u8 } else if tv > 127i64 { 127u8 } else { tv.to_u8() }
+            }
+            ti += 1u64
+        }
+        let _port = rd_i32(mut r)?
+        let ch_idx = rd_i32(mut r)?
+        let _eff = rd_i32(mut r)?
+        let program: u8 = 29u8
+        let ch_number = ch_idx - 1i64
+        if ch_number >= 0i64 && ch_number < 64i64 {
+            let instr = channels[ch_number.to_u64()]
+            program = if instr < 0i64 { 0u8 } else if instr > 127i64 { 127u8 } else { instr.to_u8() }
+            if ch_number % 16i64 == 9i64 { percussion = true }
+        }
+        let _frets = rd_i32(mut r)?
+        let _capo = rd_i32(mut r)?
+        rd_color(mut r)?
+        if is5 {
+            let _f2 = rd_i16(mut r)?
+            let _ = rd_u8(mut r)?
+            let _ = rd_u8(mut r)?
+            let _ = rd_u8(mut r)?
+            let _ = rd_i32(mut r)?
+            let _ = rd_i32(mut r)?
+            let _ = rd_i32(mut r)?
+            skip(mut r, 12u64)?
+            read_rse_instrument(mut r, is50)?
+            if gt50 {
+                skip(mut r, 4u64)?
+                let _ = rd_int_byte_str(mut r)?
+                let _ = rd_int_byte_str(mut r)?
+            }
+        }
+        out.push(TrackInfo { name: name.clone(), program, percussion, tuning, string_count: if scount == 0u64 { 6u64 } else { scount } })
+        t += 1u64
+    }
+    if is5 {
+        skip(mut r, if is50 { 2u64 } else { 1u64 })?
+    }
+    out
+}
+
+/// Bend de Guitar Pro: type (i8), value (i32), nº de puntos (i32) y puntos
+/// (posición i32, valor i32, vibrato u8). El valor del punto va en pasos de 25 = 1 cuarto de tono.
+/// cents = máximo de la curva × 50; release si la curva termina por debajo del máximo.
+priv fn read_bend(mut r: Reader) -> guitarbook.core.Bend fails { guitarbook.formats.DecodeError } {
+    let _t = rd_i8(mut r)?
+    let _v = rd_i32(mut r)?
+    let points = rd_i32(mut r)?
+    let n: u64 = if points < 0i64 { 0u64 } else if points > 512i64 { 512u64 } else { points.to_u64() }
+    let maxq: i64 = 0i64
+    let lastq: i64 = 0i64
+    let i = 0u64
+    while i < n {
+        let _pos = rd_i32(mut r)?
+        let val = rd_i32(mut r)?
+        let _vib = rd_u8(mut r)?
+        let q: i64 = if val > 0i64 { val / 25i64 } else { 0i64 }
+        if q > maxq { maxq = q }
+        lastq = q
+        i += 1u64
+    }
+    let c: i64 = maxq * 50i64
+    let cc: i64 = if c > 2400i64 { 2400i64 } else if c < 0i64 { 0i64 } else { c }
+    guitarbook.core.Bend { cents: cc.to_u16(), release: maxq > 0i64 && lastq < maxq }
+}
+
+priv fn read_grace_gp3(mut r: Reader) -> () fails { guitarbook.formats.DecodeError } {
+    let _ = rd_i8(mut r)?
+    let _ = rd_u8(mut r)?
+    let _ = rd_u8(mut r)?
+    let _ = rd_i8(mut r)?
+    ()
+}
+
+priv fn read_grace_gp5(mut r: Reader) -> () fails { guitarbook.formats.DecodeError } {
+    let _ = rd_u8(mut r)?
+    let _ = rd_u8(mut r)?
+    let _ = rd_u8(mut r)?
+    let _ = rd_u8(mut r)?
+    let _ = rd_u8(mut r)?
+    ()
+}
+/// Efectos de nota de GP3/4/5 → Modifiers (capa de DATOS, ver techniques.blood).
+/// GP4/5: flags1 {0x01 bend, 0x02 hammer/pull, 0x08 let-ring, 0x10 grace},
+///        flags2 {0x01 staccato, 0x02 palm mute, 0x04 tremolo picking, 0x08 slide,
+///                 0x10 harmonic, 0x20 trill, 0x40 vibrato}.
+/// GP3:   {0x01 bend, 0x02 hammer/pull, 0x04 slide, 0x08 let-ring, 0x10 grace}.
+priv fn read_note_effects(mut r: Reader, ver: Ver) -> guitarbook.core.Modifiers fails { guitarbook.formats.DecodeError } {
+    let mods = guitarbook.core.Modifiers {}
+    if ver.major >= 4u64 {
+        let f1 = rd_u8(mut r)?
+        let f2 = rd_u8(mut r)?
+        if (f1 & 2u8) != 0u8 { mods.hammer = true }
+        if (f1 & 8u8) != 0u8 { mods.let_ring = true }
+        if (f1 & 1u8) != 0u8 { mods.bend = .Some(read_bend(mut r)?) }
+        if (f1 & 16u8) != 0u8 {
+            if ver.major >= 5u64 { read_grace_gp5(mut r)? } else { read_grace_gp3(mut r)? }
+        }
+        if (f2 & 1u8) != 0u8 { mods.staccato = true }
+        if (f2 & 2u8) != 0u8 { mods.palm_mute = true }
+        if (f2 & 4u8) != 0u8 {
+            let m = rd_i8(mut r)?
+            mods.tremolo = .Some(guitarbook.core.TremoloSpeed.from_code(m))
+        }
+        if (f2 & 8u8) != 0u8 {
+            let st = rd_u8(mut r)?
+            if ver.major >= 5u64 {
+                if (st & 1u8) != 0u8 { mods.slide = .Shift }
+                else if (st & 2u8) != 0u8 { mods.slide = .Legato }
+                if (st & 4u8) != 0u8 { mods.slide = .OutDown }
+                if (st & 8u8) != 0u8 { mods.slide = .OutUp }
+                if (st & 16u8) != 0u8 { mods.slide = .IntoFromBelow }
+                if (st & 32u8) != 0u8 { mods.slide = .IntoFromAbove }
+            } else {
+                if st == 2u8 { mods.slide = .Legato }
+                else if st == 3u8 { mods.slide = .OutDown }
+                else if st == 4u8 { mods.slide = .OutUp }
+                else if st == 255u8 { mods.slide = .IntoFromBelow }
+                else if st == 254u8 { mods.slide = .IntoFromAbove }
+                else { mods.slide = .Shift }
+            }
+        }
+        if (f2 & 16u8) != 0u8 {
+            let ht = rd_i8(mut r)?
+            if ver.major >= 5u64 && ht == 2i64 { let _ = rd_u8(mut r)?; let _ = rd_i8(mut r)?; let _ = rd_u8(mut r)? }
+            if ver.major >= 5u64 && ht == 3i64 { let _ = rd_u8(mut r)? }
+            mods.harmonic = true
+        }
+        if (f2 & 32u8) != 0u8 {
+            let tf = rd_i8(mut r)?
+            let per = rd_i8(mut r)?
+            let f: u8 = if tf < 0i64 { 0u8 } else if tf > 36i64 { 36u8 } else { tf.to_u8() }
+            let p: u8 = if per < 1i64 { 1u8 } else if per > 3i64 { 3u8 } else { per.to_u8() }
+            mods.trill = .Some(guitarbook.core.Trill { fret: f, period: p })
+        }
+        if (f2 & 64u8) != 0u8 { mods.vibrato = true }
+    } else {
+        let f = rd_u8(mut r)?
+        if (f & 2u8) != 0u8 { mods.hammer = true }
+        if (f & 8u8) != 0u8 { mods.let_ring = true }
+        if (f & 1u8) != 0u8 { mods.bend = .Some(read_bend(mut r)?) }
+        if (f & 16u8) != 0u8 { read_grace_gp3(mut r)? }
+        if (f & 4u8) != 0u8 { mods.slide = .Shift }
+    }
+    mods
+}
+
+/// Efectos de beat → Modifiers (armónico GP3, vibrato de beat, tapping/slap/pop).
+/// GP3: f1 0x20 → f2 (1 tap, 2 slap, 3 pop) + i32; GP4/5: f1 0x20 → slapEffect i8 (1/2/3).
+priv fn read_beat_effects(mut r: Reader, ver: Ver) -> guitarbook.core.Modifiers fails { guitarbook.formats.DecodeError } {
+    let mods = guitarbook.core.Modifiers {}
+    if ver.major >= 4u64 {
+        let f1 = rd_u8(mut r)?
+        let f2 = rd_u8(mut r)?
+        if (f1 & 2u8) != 0u8 { mods.vibrato = true }
+        if (f1 & 32u8) != 0u8 {
+            let v = rd_i8(mut r)?
+            if v == 1i64 { mods.pluck = .Tap } else if v == 2i64 { mods.pluck = .Slap } else if v == 3i64 { mods.pluck = .Pop }
+        }
+        if (f2 & 4u8) != 0u8 { let _ = read_bend(mut r)? }
+        if (f1 & 64u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+        if (f2 & 2u8) != 0u8 { let _ = rd_i8(mut r)? }
+    } else {
+        let f = rd_u8(mut r)?
+        mods.harmonic = (f & 4u8) != 0u8 || (f & 8u8) != 0u8
+        if (f & 1u8) != 0u8 { mods.vibrato = true }
+        if (f & 32u8) != 0u8 {
+            let f2 = rd_u8(mut r)?
+            if f2 == 1u8 { mods.pluck = .Tap } else if f2 == 2u8 { mods.pluck = .Slap } else if f2 == 3u8 { mods.pluck = .Pop }
+            let _ = rd_i32(mut r)?
+        }
+        if (f & 64u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+    }
+    mods
+}
+/// Mix table change; devuelve el tempo nuevo (-1 si no cambia).
+priv fn read_mix_change(mut r: Reader, ver: Ver) -> i64 fails { guitarbook.formats.DecodeError } {
+    let is5 = ver.major >= 5u64
+    let is50 = ver.major == 5u64 && ver.minor == 0u64
+    let gt50 = ver.major > 5u64 || (ver.major == 5u64 && ver.minor > 0u64)
+    if is5 {
+        let _instr = rd_i8(mut r)?
+        read_rse_instrument(mut r, is50)?
+        if is50 { skip(mut r, 1u64)? }
+        let vol = rd_i8(mut r)?
+        let bal = rd_i8(mut r)?
+        let cho = rd_i8(mut r)?
+        let rev = rd_i8(mut r)?
+        let pha = rd_i8(mut r)?
+        let trem = rd_i8(mut r)?
+        let _tempo_name = rd_int_byte_str(mut r)?
+        let tempo = rd_i32(mut r)?
+        if vol >= 0i64 { let _ = rd_i8(mut r)? }
+        if bal >= 0i64 { let _ = rd_i8(mut r)? }
+        if cho >= 0i64 { let _ = rd_i8(mut r)? }
+        if rev >= 0i64 { let _ = rd_i8(mut r)? }
+        if pha >= 0i64 { let _ = rd_i8(mut r)? }
+        if trem >= 0i64 { let _ = rd_i8(mut r)? }
+        if tempo >= 0i64 { let _ = rd_i8(mut r)?; if gt50 { let _ = rd_u8(mut r)? } }
+        let _flags = rd_i8(mut r)?
+        let _wah = rd_i8(mut r)?
+        let _ = rd_int_byte_str(mut r)?
+        let _ = rd_int_byte_str(mut r)?
+        tempo
+    } else {
+        let _instr = rd_i8(mut r)?
+        let vol = rd_i8(mut r)?
+        let bal = rd_i8(mut r)?
+        let cho = rd_i8(mut r)?
+        let rev = rd_i8(mut r)?
+        let pha = rd_i8(mut r)?
+        let trem = rd_i8(mut r)?
+        let tempo = rd_i32(mut r)?
+        if vol >= 0i64 { let _ = rd_i8(mut r)? }
+        if bal >= 0i64 { let _ = rd_i8(mut r)? }
+        if cho >= 0i64 { let _ = rd_i8(mut r)? }
+        if rev >= 0i64 { let _ = rd_i8(mut r)? }
+        if pha >= 0i64 { let _ = rd_i8(mut r)? }
+        if trem >= 0i64 { let _ = rd_i8(mut r)? }
+        if tempo >= 0i64 { let _ = rd_i8(mut r)? }
+        if ver.major >= 4u64 { let _ = rd_i8(mut r)? }
+        tempo
+    }
+}
+
+priv fn read_chord(mut r: Reader, ver: Ver) -> str fails { guitarbook.formats.DecodeError } {
+    let new_format = rd_u8(mut r)? != 0u8
+    if !new_format {
+        let name = rd_int_byte_str(mut r)?
+        let first_fret = rd_i32(mut r)?
+        if first_fret != 0i64 {
+            let i = 0u64
+            while i < 6u64 { let _ = rd_i32(mut r)?; i += 1u64 }
+        }
+        name
+    } else {
+        let _ = rd_u8(mut r)?
+        skip(mut r, 3u64)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_u8(mut r)?
+        let name = rd_byte_size_str(mut r, 22u64)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let i = 0u64
+        while i < 6u64 { let _ = rd_i32(mut r)?; i += 1u64 }
+        let _ = rd_i32(mut r)?
+        let j = 0u64
+        while j < 6u64 { let _ = rd_i32(mut r)?; j += 1u64 }
+        let k = 0u64
+        while k < 7u64 { let _ = rd_u8(mut r)?; k += 1u64 }
+        skip(mut r, 1u64)?
+        if ver.major >= 4u64 { name } else { name }
+    }
+}
+
+priv fn drum_lane(value: i64, string_idx: u64) -> u8 {
+    if value >= 27i64 {
+        if value == 35i64 || value == 36i64 { return 0u8 }
+        if value == 38i64 || value == 40i64 { return 1u8 }
+        if value == 42i64 || value == 44i64 { return 2u8 }
+        if value == 46i64 { return 3u8 }
+        if value == 41i64 || value == 43i64 || value == 45i64 || value == 47i64 || value == 48i64 { return 4u8 }
+        if value >= 49i64 { return 5u8 }
+        return 2u8
+    }
+    if string_idx > 5u64 { 5u8 } else { string_idx.to_u8() }
+}
+
+priv fn velocity_of(dyn: i64) -> u8 {
+    if dyn <= 0i64 { 96u8 } else {
+        let v = 16i64 * dyn - 1i64
+        if v > 127i64 { 127u8 } else if v < 1i64 { 1u8 } else { v.to_u8() }
+    }
+}
+
+priv fn tie_fret(cur: [guitarbook.core.Beat], prev: [guitarbook.core.Measure], string_idx: u8) -> i64 {
+    let bi = cur.len()
+    while bi > 0u64 {
+        let beat = cur[bi - 1u64]
+        let ni = beat.notes.len()
+        while ni > 0u64 {
+            let n = beat.notes[ni - 1u64]
+            if n.string == string_idx { return n.fret.to_i64() }
+            ni -= 1u64
+        }
+        bi -= 1u64
+    }
+    let mi = prev.len()
+    while mi > 0u64 {
+        let measure = prev[mi - 1u64]
+        let bj = measure.beats.len()
+        while bj > 0u64 {
+            let beat = measure.beats[bj - 1u64]
+            let ni = beat.notes.len()
+            while ni > 0u64 {
+                let n = beat.notes[ni - 1u64]
+                if n.string == string_idx { return n.fret.to_i64() }
+                ni -= 1u64
+            }
+            bj -= 1u64
+        }
+        mi -= 1u64
+    }
+    -1i64
+}
+
+priv fn read_note(
+    mut r: Reader, ver: Ver, string_number: u64, tuning: [u8; 6], percussion: bool,
+    beat_mods: guitarbook.core.Modifiers, cur: [guitarbook.core.Beat], prev: [guitarbook.core.Measure],
+) -> guitarbook.core.Note fails { guitarbook.formats.DecodeError } {
+    let is5 = ver.major >= 5u64
+    let flags = rd_u8(mut r)?
+    let note_type: u64 = 1u64
+    if (flags & 32u8) != 0u8 { note_type = rd_u8(mut r)?.to_u64() }
+    let vel: u8 = 100u8
+    let fret: i64 = -1i64
+    if !is5 && (flags & 1u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+    if (flags & 16u8) != 0u8 { vel = velocity_of(rd_i8(mut r)?) }
+    if (flags & 32u8) != 0u8 { fret = rd_i8(mut r)? }
+    if (flags & 128u8) != 0u8 { let _ = rd_i8(mut r)?; let _ = rd_i8(mut r)? }
+    if is5 {
+        if (flags & 1u8) != 0u8 { skip(mut r, 8u64)? }
+        let _flags2 = rd_u8(mut r)?
+    }
+    let note_mods = guitarbook.core.Modifiers {}
+    if (flags & 64u8) != 0u8 { note_mods.accent = true }
+    if is5 && (flags & 2u8) != 0u8 { note_mods.accent = true }
+    if (flags & 4u8) != 0u8 { note_mods.ghost = true }
+    if note_type == 3u64 { note_mods.dead = true }
+    let fx_mods = guitarbook.core.Modifiers {}
+    if (flags & 8u8) != 0u8 { fx_mods = read_note_effects(mut r, ver)? }
+    let mods = beat_mods.merged(note_mods).merged(fx_mods)
+    let string_idx: u64 = if string_number == 0u64 { 0u64 } else if string_number - 1u64 > 5u64 { 5u64 } else { string_number - 1u64 }
+    if percussion {
+        let lane = drum_lane(fret, string_idx)
+        let dn = guitarbook.core.Note.drum(lane, vel)
+        dn.mods = mods
+        return dn
+    }
+    let use_fret = fret
+    if note_type == 2u64 {
+        let tied = tie_fret(cur, prev, string_idx.to_u8())
+        if tied >= 0i64 { use_fret = tied }
+    }
+    if use_fret < 0i64 { use_fret = 0i64 }
+    if use_fret > 99i64 { use_fret = 99i64 }
+    let note = guitarbook.core.Note.fretted(string_idx.to_u8(), use_fret.to_u8(), tuning)
+    note.velocity = vel
+    note.mods = mods
+    note
+}
+/// Lee un beat. Devuelve None si es beat vacío (status 0, sin tiempo).
+priv fn read_beat(
+    mut r: Reader, ver: Ver, tuning: [u8; 6], string_count: u64, percussion: bool,
+    measure_idx: u64, mut tempos: Vec<u32>, cur: [guitarbook.core.Beat], prev: [guitarbook.core.Measure],
+) -> Option<guitarbook.core.Beat> fails { guitarbook.formats.DecodeError } {
+    let is5 = ver.major >= 5u64
+    let flags = rd_u8(mut r)?
+    let status: u64 = 1u64
+    if (flags & 64u8) != 0u8 { status = rd_u8(mut r)?.to_u64() }
+    let dur_byte = rd_i8(mut r)?
+    let e: i64 = dur_byte + 2i64
+    let ee: u64 = if e < 0i64 { 0u64 } else if e > 6i64 { 6u64 } else { e.to_u64() }
+    let ticks: u64 = 1920u64 >> ee
+    if (flags & 1u8) != 0u8 { ticks = ticks * 3u64 / 2u64 }
+    if (flags & 32u8) != 0u8 {
+        let tup = rd_i32(mut r)?
+        let enters: u64 = if tup == 3i64 { 3u64 } else if tup == 5i64 { 5u64 } else if tup == 6i64 { 6u64 } else if tup == 7i64 { 7u64 } else if tup == 9i64 { 9u64 } else if tup == 10i64 { 10u64 } else if tup == 11i64 { 11u64 } else if tup == 12i64 { 12u64 } else if tup == 13i64 { 13u64 } else { 1u64 }
+        let times: u64 = if tup == 3i64 { 2u64 } else if tup == 5i64 || tup == 6i64 || tup == 7i64 { 4u64 } else if tup >= 9i64 { 8u64 } else { 1u64 }
+        if enters > 0u64 { ticks = ticks * times / enters }
+    }
+    if ticks == 0u64 { ticks = 1u64 }
+    let chord_name: str = ""
+    if (flags & 2u8) != 0u8 { chord_name = read_chord(mut r, ver)? }
+    let lyric: str = ""
+    if (flags & 4u8) != 0u8 { lyric = rd_int_byte_str(mut r)? }
+    let bfx = guitarbook.core.Modifiers {}
+    if (flags & 8u8) != 0u8 { bfx = read_beat_effects(mut r, ver)? }
+    if (flags & 16u8) != 0u8 {
+        let new_tempo = read_mix_change(mut r, ver)?
+        if new_tempo > 0i64 && measure_idx < tempos.len() {
+            tempos[measure_idx] = if new_tempo > 1000i64 { 1000u32 } else { new_tempo.to_u32() }
+        }
+    }
+    let string_flags = rd_u8(mut r)?
+    let annotes: Vec<guitarbook.core.Note> = []
+    let sc: u64 = if string_count == 0u64 { 6u64 } else { string_count }
+    let sn = 1u64
+    while sn <= sc {
+        let mask: u8 = (1u64 << (7u64 - sn)).to_u8()
+        if (string_flags & mask) != 0u8 {
+            annotes.push(read_note(mut r, ver, sn, tuning, percussion, bfx, cur, prev)?)
+        }
+        sn += 1u64
+    }
+    if is5 {
+        let f2 = rd_i16(mut r)?
+        if (f2 & 2048i64) != 0i64 { let _ = rd_u8(mut r)? }
+    }
+    if status == 0u64 { return .None }
+    if annotes.is_empty() {
+        let b = guitarbook.core.Beat.empty(ticks)
+        return .Some(guitarbook.core.Beat.with_text(move b, lyric, chord_name))
+    }
+    let b = guitarbook.core.Beat.chord_notes(move annotes, ticks)
+    .Some(guitarbook.core.Beat.with_text(move b, lyric, chord_name))
+}
+
+priv fn read_lyrics(mut r: Reader) -> () fails { guitarbook.formats.DecodeError } {
+    let _track_choice = rd_i32(mut r)?
+    let i = 0u64
+    while i < 5u64 {
+        let _ = rd_i32(mut r)?
+        let _ = rd_int_size_str(mut r)?
+        i += 1u64
+    }
+    ()
+}
+
+priv fn read_info(mut r: Reader, is5: bool) -> (str, str, str) fails { guitarbook.formats.DecodeError } {
+    let title = rd_int_byte_str(mut r)?
+    let _subtitle = rd_int_byte_str(mut r)?
+    let artist = rd_int_byte_str(mut r)?
+    let album = rd_int_byte_str(mut r)?
+    let _words = rd_int_byte_str(mut r)?
+    if is5 { let _music = rd_int_byte_str(mut r)? }
+    let _copyright = rd_int_byte_str(mut r)?
+    let _tab = rd_int_byte_str(mut r)?
+    let _instructions = rd_int_byte_str(mut r)?
+    let notes_count = rd_i32(mut r)?
+    let nn: u64 = if notes_count < 0i64 { 0u64 } else if notes_count > 1000i64 { 1000u64 } else { notes_count.to_u64() }
+    let i = 0u64
+    while i < nn {
+        let _ = rd_int_byte_str(mut r)?
+        i += 1u64
+    }
+    (title, artist, album)
+}
+
+/// Parsea un archivo Guitar Pro 3/4/5 desde sus bytes.
+pub fn parse(bytes: [u8]) -> guitarbook.core.Song fails { guitarbook.formats.DecodeError } {
+    let r = Reader { data: bytes, pos: 0u64 }
+    let version_str = rd_byte_size_str(mut r, 30u64)?
+    let ver = parse_version(version_str)
+    if ver.major < 3u64 || ver.major > 5u64 {
+        fail guitarbook.formats.DecodeError { code: guitarbook.formats.ERR_UNSUPPORTED, message: "Guitar Pro no soportado (solo 3/4/5)" }
+    }
+    let is5 = ver.major >= 5u64
+    let is4 = ver.major == 4u64
+    let is50 = ver.major == 5u64 && ver.minor == 0u64
+    let gt50 = ver.major > 5u64 || (ver.major == 5u64 && ver.minor > 0u64)
+    if (is4 || is5) && version_str.starts_with("CLIPBOARD") {
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        if is5 {
+            let _ = rd_i32(mut r)?
+            let _ = rd_i32(mut r)?
+            let _ = rd_i32(mut r)?
+        }
+    }
+    let info = read_info(mut r, is5)?
+    let title = info.0.clone()
+    let artist = info.1.clone()
+    let album = info.2.clone()
+    let tempo_i: i64 = 120i64
+    if ver.major == 3u64 {
+        let _ = rd_u8(mut r)?
+        tempo_i = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+    } else if is4 {
+        let _ = rd_u8(mut r)?
+        read_lyrics(mut r)?
+        tempo_i = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i8(mut r)?
+    } else {
+        read_lyrics(mut r)?
+        if gt50 {
+            let _ = rd_i32(mut r)?
+            let _ = rd_i32(mut r)?
+            skip(mut r, 11u64)?
+        }
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i32(mut r)?
+        let _ = rd_i16(mut r)?
+        let ps = 0u64
+        while ps < 10u64 { let _ = rd_int_byte_str(mut r)?; ps += 1u64 }
+        let _tempo_name = rd_int_byte_str(mut r)?
+        tempo_i = rd_i32(mut r)?
+        if gt50 { let _ = rd_u8(mut r)? }
+        let _ = rd_i8(mut r)?
+        let _ = rd_i32(mut r)?
+    }
+    let channels = read_channels(mut r)?
+    if is5 {
+        let _ = rd_i16(mut r)?
+        let _ = rd_i32(mut r)?
+        let _directions = 0u64
+        while _directions < 19u64 { let _ = rd_i16(mut r)?; _directions += 1u64 }
+        let _ = rd_i32(mut r)?
+    }
+    let measure_count_raw = rd_i32(mut r)?
+    let track_count_raw = rd_i32(mut r)?
+    if measure_count_raw < 0i64 || measure_count_raw > 100000i64 || track_count_raw < 1i64 || track_count_raw > 256i64 {
+        fail bad_err("GP: contador de compases/pistas inválido")
+    }
+    let measure_count = measure_count_raw.to_u64()
+    let track_count = track_count_raw.to_u64()
+    let headers = read_headers(mut r, ver, measure_count)?
+    let tracks_info = read_tracks(mut r, ver, track_count, channels)?
+    let tempos: Vec<u32> = Vec.filled<u32>(measure_count, 0u32)
+    let tracks: Vec<guitarbook.core.Track> = []
+    let ti0 = 0u64
+    while ti0 < track_count {
+        let info_t = tracks_info[ti0]
+        tracks.push(guitarbook.core.Track {
+            name: info_t.name.clone(), instrument: gm_name(info_t.program, info_t.percussion),
+            program: info_t.program, percussion: info_t.percussion, tuning: info_t.tuning, measures: [],
+        })
+        ti0 += 1u64
+    }
+    let voices_count: u64 = if is5 { 2u64 } else { 1u64 }
+    let m = 0u64
+    while m < measure_count {
+        let t = 0u64
+        while t < track_count {
+            let tinfo = tracks_info[t]
+            let beats: Vec<guitarbook.core.Beat> = []
+            let v = 0u64
+            while v < voices_count {
+                let beat_count_raw = rd_i32(mut r)?
+                if beat_count_raw < 0i64 || beat_count_raw > 100000i64 {
+                    fail bad_err("GP: contador de tiempos inválido")
+                }
+                let beat_count = beat_count_raw.to_u64()
+                let bi = 0u64
+                while bi < beat_count {
+                    let prev_view: [guitarbook.core.Measure] = tracks[t].measures.view_of()
+                    let cur_view: [guitarbook.core.Beat] = beats.view_of()
+                    let maybe_beat = read_beat(mut r, ver, tinfo.tuning, tinfo.string_count, tinfo.percussion, m, mut tempos, cur_view, prev_view)?
+                    if maybe_beat is .Some(beat) {
+                        if v == 0u64 { beats.push(beat) }
+                    }
+                    bi += 1u64
+                }
+                v += 1u64
+            }
+            if is5 { let _ = rd_u8(mut r)? }
+            let hdr = headers[m]
+            tracks[t].measures.push(guitarbook.core.Measure {
+                number: m + 1u64, beats: move beats, tempo: 0u32, marker: hdr.marker.clone(),
+                repeat_start: hdr.repeat_start, repeat_end: hdr.repeat_end,
+            })
+            t += 1u64
+        }
+        m += 1u64
+    }
+    let tm = 0u64
+    while tm < measure_count {
+        if tempos[tm] > 0u32 {
+            let tt = 0u64
+            while tt < track_count {
+                tracks[tt].measures[tm].tempo = tempos[tm]
+                tt += 1u64
+            }
+        }
+        tm += 1u64
+    }
+    let tempo_u: u32 = if tempo_i < 20i64 || tempo_i > 1000i64 { 120u32 } else { tempo_i.to_u32() }
+    guitarbook.core.Song { title, artist, album, tempo: tempo_u, tracks: move tracks }
+}

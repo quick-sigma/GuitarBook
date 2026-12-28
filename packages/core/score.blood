@@ -1,0 +1,118 @@
+/// Núcleo del dominio: partitura canónica (solo lectura) con pistas, compases, voces,
+/// notas y silencios explícitos. Sin E/S ni UI.
+namespace guitarbook.core
+
+/// Ticks por negra. Todo el tiempo musical se mide en enteros.
+pub const TICKS_PER_QUARTER: u64 = 480u64
+
+/// Afinación estándar indexada por cuerda visible: 0 = 1.ª cuerda (Mi agudo) … 5 = 6.ª (Mi grave).
+pub fn standard_tuning() -> [u8; 6] {
+    [64u8, 59u8, 55u8, 50u8, 45u8, 40u8]
+}
+
+/// Nota de una voz. En percusión, `string` es el carril (0 = bombo, 1 = caja, 2..5 = platos/toms).
+/// Las técnicas de ejecución viven en `mods` (ver techniques.blood: datos, audible y visual).
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub string: u8 = 0u8
+    pub fret: u8 = 0u8
+    pub midi: u8 = 0u8
+    pub velocity: u8 = 100u8
+    pub percussion: bool = false
+    pub mods: Modifiers = Modifiers {}
+}
+
+pub fn Note.fretted(string: u8, fret: u8, tuning: [u8; 6]) -> Note {
+    let idx: u64 = if string.to_u64() < 6u64 { string.to_u64() } else { 0u64 }
+    let midi = (tuning[idx].to_u64() + fret.to_u64()).to_u8()
+    Note { string, fret, midi, velocity: 100u8, percussion: false, mods: Modifiers {} }
+}
+
+pub fn Note.drum(lane: u8, velocity: u8) -> Note {
+    Note { string: lane, fret: 0u8, midi: 36u8, velocity, percussion: true, mods: Modifiers {} }
+}
+
+/// Añade/combina modificadores a una nota (los valores concretos de `mods` prevalecen).
+pub fn Note.with_mods(n: Note, mods: Modifiers) -> Note {
+    Note { mods: n.mods.merged(mods), ..n }
+}
+
+/// Un tiempo de una voz: o suena (una o varias notas) o es un silencio explícito.
+pub struct Beat {
+    pub rest: bool = true
+    pub dur_ticks: u64 = 480u64
+    pub notes: Vec<Note> = []
+    pub lyric: str = ""
+    pub chord: str = ""
+}
+
+pub fn Beat.empty(dur: u64) -> Beat {
+    Beat { rest: true, dur_ticks: dur, notes: [], lyric: "", chord: "" }
+}
+
+pub fn Beat.single(note: Note, dur: u64) -> Beat {
+    let ns: Vec<Note> = []
+    ns.push(note)
+    Beat { rest: false, dur_ticks: dur, notes: move ns, lyric: "", chord: "" }
+}
+
+pub fn Beat.chord_notes(move notes: Vec<Note>, dur: u64) -> Beat {
+    Beat { rest: false, dur_ticks: dur, notes: move notes, lyric: "", chord: "" }
+}
+
+pub fn Beat.with_text(move b: Beat, lyric: str, chord: str) -> Beat {
+    Beat { lyric: lyric.clone(), chord: chord.clone(), ..b }
+}
+
+pub struct Measure {
+    pub number: u64 = 1u64
+    pub beats: Vec<Beat> = []
+    pub tempo: u32 = 0u32
+    pub marker: str = ""
+    pub repeat_start: bool = false
+    pub repeat_end: bool = false
+}
+
+pub struct Track {
+    pub name: str = ""
+    pub instrument: str = ""
+    /// Programa General MIDI (0-127); en percusión se ignora y manda `percussion`.
+    pub program: u8 = 29u8
+    pub percussion: bool = false
+    pub tuning: [u8; 6] = [64u8, 59u8, 55u8, 50u8, 45u8, 40u8]
+    pub measures: Vec<Measure> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct Tuning {
+    pub midi: [u8; 6]
+}
+
+pub struct Song {
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub tempo: u32 = 120u32
+    pub tracks: Vec<Track> = []
+}
+
+pub fn Song.track_count(song: Song) -> u64 {
+    song.tracks.len()
+}
+
+/// Número de compases de la canción (el máximo entre pistas).
+pub fn Song.measure_count(song: Song) -> u64 {
+    let n: u64 = 0u64
+    for t in song.tracks.view_of() {
+        if t.measures.len() > n { n = t.measures.len() }
+    }
+    n
+}
+
+/// Caja de un tiempo (compás, índice de tiempo) para resaltar en la vista.
+@derive(Copy, Eq, Show)
+pub struct BeatRef {
+    pub track: u64
+    pub measure: u64
+    pub beat: u64
+}

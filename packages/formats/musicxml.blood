@@ -1,0 +1,342 @@
+/// Adaptador MusicXML (score-partwise) → Song canónico. Usa el escáner XML de `pkg/xml`.
+namespace guitarbook.formats.musicxml
+
+struct PartName {
+    id: str
+    name: str
+    program: u8 = 255u8
+}
+
+priv fn parse_u64_or(s: str, fallback: u64) -> u64 {
+    let t = s.trim()
+    try { std.num.parse_u64(t)? } catch { _ => fallback }
+}
+
+priv fn parse_f64_or(s: str, fallback: f64) -> f64 {
+    let t = s.trim()
+    try { std.num.parse_f64(t)? } catch { _ => fallback }
+}
+
+priv fn parse_i64_or(s: str, fallback: i64) -> i64 {
+    let t = s.trim()
+    try { std.num.parse_i64(t)? } catch { _ => fallback }
+}
+
+priv fn pitch_class(step: str) -> i64 {
+    match step {
+        "C" => 0i64, "D" => 2i64, "E" => 4i64, "F" => 5i64,
+        "G" => 7i64, "A" => 9i64, "B" => 11i64, _ => 0i64,
+    }
+}
+
+/// Busca (cuerda, traste) para un MIDI en la afinación dada; prioriza el traste más bajo.
+priv fn fret_for(tuning: [u8; 6], midi: i64) -> (u8, u8) {
+    let best_string: u8 = 0u8
+    let best_fret: u8 = 0u8
+    let best = 100i64
+    let s = 0u64
+    while s < 6u64 {
+        let f = midi - tuning[s].to_i64()
+        if f >= 0i64 && f <= 24i64 && f < best {
+            best = f
+            best_string = s.to_u8()
+            best_fret = f.to_u8()
+        }
+        s += 1u64
+    }
+    (best_string, best_fret)
+}
+
+priv fn lane_for(step: str, octave: i64) -> u8 {
+    let base: u64 = if octave % 2i64 == 0i64 { 0u64 } else { 3u64 }
+    let pc: u64 = match step {
+        "C" => 0u64, "D" => 1u64, "E" => 2u64, "F" => 2u64,
+        "G" => 3u64, "A" => 4u64, "B" => 5u64, _ => 1u64,
+    }
+    let lane = (base + (pc % 3u64)) % 6u64
+    lane.to_u8()
+}
+
+/// Parsea un documento MusicXML `score-partwise` a partir de sus bytes.
+pub fn parse(bytes: [u8]) -> guitarbook.core.Song fails { guitarbook.formats.DecodeError } {
+    let title: str = ""
+    let artist: str = ""
+    let parts: Vec<PartName> = []
+    let tracks: Vec<guitarbook.core.Track> = []
+    let cur_tempo: u32 = 120u32
+    let divisions: u64 = 1u64
+
+    let pending_part_id: str = ""
+    let pending_part_name: str = ""
+    let pending_program: u64 = 255u64
+    let text_buf: str = ""
+
+    // Estado de la nota en curso.
+    let in_note = false
+    let note_rest = false
+    let note_chord = false
+    let note_has_string = false
+    let note_string: u64 = 0u64
+    let note_fret: u64 = 0u64
+    let note_has_pitch = false
+    let note_step: str = ""
+    let note_alter: i64 = 0i64
+    let note_octave: i64 = 4i64
+    let note_unpitched = false
+    let note_display_step: str = ""
+    let note_display_octave: i64 = 4i64
+    let note_dur: u64 = 0u64
+    let note_lyric: str = ""
+    let note_bend_release = false
+    let note_mods = guitarbook.core.Modifiers {}
+    let in_lyric = false
+
+    let scanner = xml.Scanner.new()
+    scanner.push(bytes)
+    scanner.finish()
+    loop {
+        let step = try { scanner.next()? } catch { _ => fail guitarbook.formats.DecodeError { code: guitarbook.formats.ERR_MALFORMED, message: "MusicXML: XML mal formado" } }
+        let token: xml.Token = match step {
+            .Token { token } => token,
+            .NeedMore => break,
+            .Eof => break,
+        }
+        let kind = token.kind
+        if kind == .Text {
+            let buf = scanner.buffer()
+            let decoded = xml.decode(token.content(buf))
+            text_buf.push(decoded)
+        } else if kind == .StartTag || kind == .EmptyTag {
+            let buf = scanner.buffer()
+            let tag = try { std.text.from_utf8_slice(token.local(buf))? } catch { _ => "" }
+            text_buf = ""
+            if tag == "note" {
+                in_note = true
+                note_rest = false
+                note_chord = false
+                note_has_string = false
+                note_string = 0u64
+                note_fret = 0u64
+                note_has_pitch = false
+                note_step = ""
+                note_alter = 0i64
+                note_octave = 4i64
+                note_unpitched = false
+                note_display_step = ""
+                note_display_octave = 4i64
+                note_dur = 0u64
+                note_lyric = ""
+                note_bend_release = false
+                note_mods = guitarbook.core.Modifiers {}
+            } else if tag == "rest" {
+                note_rest = true
+            } else if tag == "chord" {
+                note_chord = true
+            } else if tag == "pitch" {
+                note_has_pitch = true
+            } else if tag == "unpitched" {
+                note_unpitched = true
+            } else if tag == "lyric" {
+                in_lyric = true
+            } else if tag == "hammer-on" {
+                if in_note { note_mods.hammer = true }
+            } else if tag == "pull-off" {
+                if in_note { note_mods.pull = true; note_mods.hammer = true }
+            } else if tag == "slide" {
+                if in_note {
+                    let st = guitarbook.core.SlideKind.Shift
+                    if token.attr(buf, "type") is .Some(a) { if a.value(buf) == "legato" { st = guitarbook.core.SlideKind.Legato } }
+                    note_mods.slide = st
+                }
+            } else if tag == "tap" {
+                if in_note { note_mods.pluck = guitarbook.core.Pluck.Tap }
+            } else if tag == "harmonic" {
+                if in_note { note_mods.harmonic = true }
+            } else if tag == "trill-mark" || tag == "trill" {
+                if in_note && note_mods.trill.is_none() { note_mods.trill = .Some(guitarbook.core.Trill { fret: 0u8, period: 2u8 }) }
+            } else if tag == "wavy-line" {
+                if in_note {
+                    let is_stop = false
+                    if token.attr(buf, "type") is .Some(a) { if a.value(buf) == "stop" { is_stop = true } }
+                    if !is_stop { note_mods.vibrato = true }
+                }
+            } else if tag == "staccato" {
+                if in_note { note_mods.staccato = true }
+            } else if tag == "accent" || tag == "strong-accent" {
+                if in_note { note_mods.accent = true }
+            } else if tag == "let-ring" {
+                if in_note { note_mods.let_ring = true }
+            } else if tag == "release" {
+                if in_note { note_bend_release = true }
+            } else if tag == "tremolo" {
+                if in_note && note_mods.tremolo.is_none() { note_mods.tremolo = .Some(guitarbook.core.TremoloSpeed.Sixteenth) }
+            } else if tag == "score-part" {
+                if token.attr(buf, "id") is .Some(a) { pending_part_id = a.value(buf) } else { pending_part_id = "" }
+                pending_part_name = ""
+                pending_program = 255u64
+            } else if tag == "part" {
+                let part_id = ""
+                if token.attr(buf, "id") is .Some(a) { part_id = a.value(buf) }
+                let tname = part_id.clone()
+                let tprog: u8 = 29u8
+                for p in parts.view_of() {
+                    if p.id == part_id {
+                        tname = p.name.clone()
+                        if p.program != 255u8 { tprog = p.program }
+                    }
+                }
+                tracks.push(guitarbook.core.Track {
+                    name: tname, instrument: "Guitar", program: tprog, percussion: false,
+                    tuning: guitarbook.core.standard_tuning(), measures: [],
+                })
+            } else if tag == "measure" {
+                if tracks.len() > 0u64 {
+                    let ti = tracks.len() - 1u64
+                    let num = tracks[ti].measures.len() + 1u64
+                    if token.attr(buf, "number") is .Some(a) { num = parse_u64_or(a.value(buf), num) }
+                    tracks[ti].measures.push(guitarbook.core.Measure {
+                        number: num, beats: [], tempo: 0u32, marker: "", repeat_start: false, repeat_end: false,
+                    })
+                }
+            } else if tag == "sound" {
+                if token.attr(buf, "tempo") is .Some(a) {
+                    let tp = parse_u64_or(a.value(buf), cur_tempo.to_u64()).to_u32()
+                    if tp > 0u32 && tp != cur_tempo {
+                        cur_tempo = tp
+                        if tracks.len() > 0u64 {
+                            let ti = tracks.len() - 1u64
+                            let mi = tracks[ti].measures.len()
+                            if mi > 0u64 { tracks[ti].measures[mi - 1u64].tempo = tp }
+                        }
+                    }
+                }
+            } else if tag == "repeat" {
+                if tracks.len() > 0u64 {
+                    let ti = tracks.len() - 1u64
+                    let mi = tracks[ti].measures.len()
+                    if mi > 0u64 {
+                        if token.attr(buf, "direction") is .Some(a) {
+                            let d = a.value(buf)
+                            if d == "forward" { tracks[ti].measures[mi - 1u64].repeat_start = true }
+                            if d == "backward" { tracks[ti].measures[mi - 1u64].repeat_end = true }
+                        }
+                    }
+                }
+            } else if tag == "barline" {
+                // <repeat> dentro de <barline> ya se procesa como EmptyTag.
+            }
+        } else if kind == .EndTag {
+            let buf = scanner.buffer()
+            let tag = try { std.text.from_utf8_slice(token.local(buf))? } catch { _ => "" }
+            let t: str = text_buf.trim().clone()
+            if tag == "movement-title" || tag == "work-title" {
+                if title.is_empty() { title = t }
+            } else if tag == "creator" {
+                if artist.is_empty() { artist = t }
+            } else if tag == "part-name" {
+                pending_part_name = t
+                parts.push(PartName { id: pending_part_id.clone(), name: pending_part_name.clone(), program: if pending_program > 127u64 { 255u8 } else { pending_program.to_u8() } })
+                if tracks.len() > 0u64 {
+                    // Un <part> pudo abrirse antes de conocer el nombre: actualizar la última pista vacía.
+                    let ti = tracks.len() - 1u64
+                    if tracks[ti].name == pending_part_id { tracks[ti].name = pending_part_name.clone() }
+                }
+            } else if tag == "divisions" {
+                let d = parse_u64_or(t, 1u64)
+                if d > 0u64 { divisions = d }
+            } else if tag == "step" {
+                note_step = t
+            } else if tag == "alter" {
+                note_alter = parse_i64_or(t, 0i64)
+            } else if tag == "octave" {
+                note_octave = parse_i64_or(t, 4i64)
+            } else if tag == "string" {
+                note_string = parse_u64_or(t, 0u64)
+                note_has_string = note_string >= 1u64
+            } else if tag == "fret" {
+                note_fret = parse_u64_or(t, 0u64)
+            } else if tag == "bend-alter" {
+                let alt = parse_f64_or(t, 0.0)
+                let cf = if alt < 0.0 { -alt * 100.0 } else { alt * 100.0 }
+                let cents: u16 = if cf > 2400.0 { 2400u16 } else if cf < 1.0 { 0u16 } else { cf.to_u16() }
+                if cents > 0u16 { note_mods.bend = .Some(guitarbook.core.Bend { cents, release: note_bend_release }) }
+            } else if tag == "tremolo" {
+                let nn = parse_u64_or(t, 2u64)
+                let sp = if nn <= 1u64 { guitarbook.core.TremoloSpeed.Eighth } else if nn == 2u64 { guitarbook.core.TremoloSpeed.Sixteenth } else { guitarbook.core.TremoloSpeed.ThirtySecond }
+                note_mods.tremolo = .Some(sp)
+            } else if tag == "duration" {
+                note_dur = parse_u64_or(t, 0u64)
+            } else if tag == "display-step" {
+                note_display_step = t
+            } else if tag == "display-octave" {
+                note_display_octave = parse_i64_or(t, 4i64)
+            } else if tag == "midi-program" {
+                pending_program = parse_u64_or(t, 255u64)
+                let pi = 0u64
+                while pi < parts.len() {
+                    if parts[pi].id == pending_part_id {
+                        parts[pi].program = if pending_program > 127u64 { 255u8 } else { pending_program.to_u8() }
+                    }
+                    pi += 1u64
+                }
+            } else if tag == "text" {
+                if in_lyric { note_lyric = t }
+            } else if tag == "lyric" {
+                in_lyric = false
+            } else if tag == "note" && in_note {
+                in_note = false
+                if tracks.len() > 0u64 {
+                    let ti = tracks.len() - 1u64
+                    let mi = tracks[ti].measures.len()
+                    if mi > 0u64 {
+                        let m_idx = mi - 1u64
+                        let tuning = tracks[ti].tuning
+                        let dur_ticks = if note_dur == 0u64 { 480u64 } else {
+                            let d = note_dur * guitarbook.core.TICKS_PER_QUARTER / divisions
+                            if d < 1u64 { 1u64 } else { d }
+                        }
+                        let note = guitarbook.core.Note.fretted(0u8, 0u8, tuning)
+                        if note_has_string {
+                            let s = if note_string >= 1u64 && note_string <= 6u64 { note_string - 1u64 } else { 0u64 }
+                            let f = if note_fret > 36u64 { 36u64 } else { note_fret }
+                            note = guitarbook.core.Note.fretted(s.to_u8(), f.to_u8(), tuning)
+                        } else if note_unpitched {
+                            note = guitarbook.core.Note.drum(lane_for(note_display_step, note_display_octave), 100u8)
+                            tracks[ti].percussion = true
+                        } else if note_has_pitch {
+                            let midi_i = (note_octave + 1i64) * 12i64 + pitch_class(note_step) + note_alter
+                            let clamped = if midi_i < 0i64 { 0i64 } else if midi_i > 127i64 { 127i64 } else { midi_i }
+                            let (str_i, fret_i) = fret_for(tuning, clamped)
+                            if clamped >= tuning[str_i.to_u64()].to_i64() && clamped - tuning[str_i.to_u64()].to_i64() <= 24i64 {
+                                note = guitarbook.core.Note.fretted(str_i, fret_i, tuning)
+                            } else {
+                                note = guitarbook.core.Note.fretted(str_i, fret_i, tuning)
+                                note.midi = clamped.to_u8()
+                            }
+                        }
+                        note.mods = note_mods
+                        if note_rest {
+                            let b = guitarbook.core.Beat.empty(dur_ticks)
+                            tracks[ti].measures[m_idx].beats.push(guitarbook.core.Beat.with_text(move b, note_lyric.clone(), ""))
+                        } else if note_chord && tracks[ti].measures[m_idx].beats.len() > 0u64 {
+                            let bi = tracks[ti].measures[m_idx].beats.len() - 1u64
+                            tracks[ti].measures[m_idx].beats[bi].notes.push(note)
+                            tracks[ti].measures[m_idx].beats[bi].rest = false
+                            if tracks[ti].measures[m_idx].beats[bi].lyric.is_empty() {
+                                tracks[ti].measures[m_idx].beats[bi].lyric = note_lyric.clone()
+                            }
+                        } else {
+                            let b = guitarbook.core.Beat.single(note, dur_ticks)
+                            tracks[ti].measures[m_idx].beats.push(guitarbook.core.Beat.with_text(move b, note_lyric.clone(), ""))
+                        }
+                    }
+                }
+            }
+            text_buf = ""
+        }
+    }
+    if tracks.is_empty() {
+        fail guitarbook.formats.DecodeError { code: guitarbook.formats.ERR_MALFORMED, message: "MusicXML: no se encontraron pistas (<part>)" }
+    }
+    guitarbook.core.Song { title, artist, album: "", tempo: cur_tempo, tracks: move tracks }
+}

@@ -1,0 +1,63 @@
+/// Adaptadores de entrada (puerto de importación): bytes de un formato → Song canónico.
+namespace guitarbook.formats
+
+@derive(Copy, Eq, Show)
+pub enum Format { Gp3, Gp4, Gp5, Gpx, Gp7, MusicXml, Mxl, Unknown }
+
+/// Error de importación tipado.
+pub struct DecodeError {
+    pub code: u32 = 1u32
+    pub message: str = ""
+}
+
+pub const ERR_UNSUPPORTED: u32 = 1u32
+pub const ERR_MALFORMED: u32 = 2u32
+pub const ERR_EMPTY: u32 = 3u32
+
+/// Detecta el formato por magic bytes (la extensión solo es una pista).
+pub fn detect(bytes: [u8], filename: str) -> Format {
+    let n = bytes.len()
+    if n >= 8u64 && bytes[0u64] == 'P' && bytes[1u64] == 'K' && bytes[2u64] == 3u8 && bytes[3u64] == 4u8 {
+        if filename.ends_with(".mxl") { return .Mxl }
+        return .Gp7
+    }
+    // El formato empieza con byte de longitud + "FICHIER GUITAR PRO vX.XX"
+    // (byte-size-string de 30); se acepta también sin el byte inicial.
+    let off: u64 = 99u64
+    if n >= 20u64 && bytes[0u64] == 'F' { off = 0u64 }
+    if n >= 21u64 && bytes[1u64] == 'F' { off = 1u64 }
+    if off != 99u64 && bytes[off] == 'F' && bytes[off + 1u64] == 'I' && bytes[off + 2u64] == 'C' && bytes[off + 3u64] == 'H'
+        && bytes[off + 4u64] == 'I' && bytes[off + 5u64] == 'E' && bytes[off + 6u64] == 'R' && bytes[off + 7u64] == ' ' {
+        // "FICHIER GUITAR PRO v5.00" etc.: buscar la versión tras " v".
+        let i = off + 18u64
+        while i + 1u64 < n && i < off + 40u64 {
+            if bytes[i] == 'v' {
+                let major = bytes[i + 1u64]
+                if major == '3' { return .Gp3 }
+                if major == '4' { return .Gp4 }
+                if major == '5' { return .Gp5 }
+                if major == '6' || major == '7' { return .Gpx }
+            }
+            i += 1u64
+        }
+        return .Gp5
+    }
+    // XML: saltar BOM/espacios iniciales y buscar '<'.
+    let j = 0u64
+    while j < n && j < 8u64 {
+        if bytes[j] == '<' { return .MusicXml }
+        j += 1u64
+    }
+    .Unknown
+}
+
+/// Puerto de importación: decodifica cualquier formato soportado.
+pub fn decode(bytes: [u8], filename: str) -> guitarbook.core.Song fails { DecodeError } {
+    match detect(bytes, filename) {
+        .MusicXml => guitarbook.formats.musicxml.parse(bytes)?,
+        .Gp3 | .Gp4 | .Gp5 => guitarbook.formats.gpbinary.parse(bytes)?,
+        .Gpx | .Gp7 => fail DecodeError { code: ERR_UNSUPPORTED, message: "Guitar Pro (.gpx/.gp): adaptador aún no disponible" },
+        .Mxl => fail DecodeError { code: ERR_UNSUPPORTED, message: "MusicXML comprimido (.mxl): adaptador aún no disponible" },
+        .Unknown => fail DecodeError { code: ERR_UNSUPPORTED, message: "Formato no reconocido" },
+    }
+}

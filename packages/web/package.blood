@@ -1,0 +1,10 @@
+Package {
+    name: "guitarbook.web"
+    src: "."
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.web" },
+        Dep { name: "guitarbook.app" },
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "gb_audio_plan", "gb_position", "gb_state", "gb_speed", "gb_load", "gb_load_error", "gb_toggle_play", "gb_set_speed", "gb_advance", "gb_audio_slice"] }
+}

@@ -1,0 +1,79 @@
+import pathlib, sys
+web = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'web')
+NL = chr(10)
+
+# window.js: audioPlan/audioState/loadBytes en el objeto de openWindow
+p = web / 'window.js'; s = p.read_text()
+if 'loadBytes(' not in s:
+    anchor = "    get dead() { return dead },"
+    assert anchor in s, 'window.js anchor'
+    methods = """    audioPlan() {
+      return guard(() => {
+        const cap = 4 * 1024 * 1024
+        const ptr = alloc(cap)
+        try {
+          const n = e.gb_audio_plan(handle, ptr, cap) >>> 0
+          if (!n) return ''
+          return new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, Math.min(n, cap)))
+        } finally { e.blood_free(ptr, cap) }
+      })
+    },
+    audioState() {
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle)])
+    },
+    audioSlice(fromMs, toMs) {
+      return guard(() => {
+        const cap = 2 * 1024 * 1024
+        const ptr = alloc(cap)
+        try {
+          const n = e.gb_audio_slice(handle, fromMs, toMs, ptr, cap) >>> 0
+          if (!n) return ''
+          return new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, Math.min(n, cap)))
+        } finally { e.blood_free(ptr, cap) }
+      })
+    },
+    loadBytes(data, filename) {
+      return guard(() => {
+        const nameBytes = encoder.encode(filename || '')
+        const dptr = alloc(Math.max(1, data.length))
+        const nptr = alloc(Math.max(1, nameBytes.length))
+        try {
+          new Uint8Array(e.memory.buffer, dptr, data.length).set(data)
+          if (nameBytes.length) new Uint8Array(e.memory.buffer, nptr, nameBytes.length).set(nameBytes)
+          const code = e.gb_load(handle, dptr, data.length, nptr, nameBytes.length) >>> 0
+          if (code !== 0) {
+            const cap = 65536
+            const eptr = alloc(cap)
+            try {
+              const n = e.gb_load_error(handle, eptr, cap) >>> 0
+              return { ok: false, error: new TextDecoder().decode(new Uint8Array(e.memory.buffer, eptr, n)) }
+            } finally { e.blood_free(eptr, cap) }
+          }
+          return { ok: true }
+        } finally {
+          e.blood_free(dptr, Math.max(1, data.length))
+          e.blood_free(nptr, Math.max(1, nameBytes.length))
+        }
+      })
+    },
+"""
+    s = s.replace(anchor, methods + anchor, 1)
+    extra = NL.join([
+        '    audioTick(dtMs) { return guard(() => e.gb_advance(handle, dtMs)) },',
+        '    togglePlay() { return guard(() => e.gb_toggle_play(handle)) },',
+        '    setSpeed(pct) { return guard(() => e.gb_set_speed(handle, pct >>> 0)) },',
+    ]) + NL
+    s = s.replace(anchor, extra + anchor, 1)
+    p.write_text(s)
+
+# host.js: imports de audio/fileopen + arranque tras openWindow
+p = web / 'host.js'; s = p.read_text()
+if "from './audio.js'" not in s:
+    imp = "import { openWindow } from './window.js'"
+    assert imp in s, 'host.js import anchor'
+    s = s.replace(imp, imp + NL + "import { initAudio, reloadPlan } from './audio.js'" + NL + "import { initFileOpen } from './fileopen.js'", 1)
+    at = '  runtimeReady = true'
+    assert at in s, 'host.js runtime anchor'
+    s = s.replace(at, at + NL + "  try { initAudio(ui) } catch (err) { console.warn('GuitarBook audio', err) }" + NL + "  try { initFileOpen(ui, () => reloadPlan(ui)) } catch (err) { console.warn('GuitarBook fileopen', err) }", 1)
+    p.write_text(s)
+print('patched host + window')

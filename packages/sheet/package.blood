@@ -1,0 +1,6 @@
+Package {
+    name: "guitarbook.sheet"
+    src: "."
+    caps: []
+    deps: [Dep { name: "guitarbook.core" }]
+}

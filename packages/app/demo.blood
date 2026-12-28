@@ -1,0 +1,198 @@
+/// Canción de demostración original (compuesta para GuitarBook): 3 pistas, silencios,
+/// acordes de potencia, percusión, letras, cambios de tempo y marcas de sección.
+namespace guitarbook.app
+
+priv fn tn(s: u8, f: u8) -> guitarbook.core.Note {
+    guitarbook.core.Note.fretted(s, f, guitarbook.core.standard_tuning())
+}
+
+priv fn n1(s: u8, f: u8) -> guitarbook.core.Beat {
+    guitarbook.core.Beat.single(tn(s, f), 480u64)
+}
+
+priv fn rest() -> guitarbook.core.Beat {
+    guitarbook.core.Beat.empty(480u64)
+}
+
+priv fn chord3(s: u8, f: u8) -> guitarbook.core.Beat {
+    let ns: Vec<guitarbook.core.Note> = []
+    ns.push(tn(s, f))
+    ns.push(tn(s - 1u8, if f == 0u8 { 2u8 } else { 5u8 }))
+    ns.push(tn(s - 2u8, if f == 0u8 { 2u8 } else { 5u8 }))
+    guitarbook.core.Beat.chord_notes(move ns, 480u64)
+}
+
+priv fn drums(kick: bool, snare: bool, hat: bool) -> guitarbook.core.Beat {
+    let ns: Vec<guitarbook.core.Note> = []
+    if kick { ns.push(guitarbook.core.Note.drum(0u8, 115u8)) }
+    if snare { ns.push(guitarbook.core.Note.drum(1u8, 100u8)) }
+    if hat { ns.push(guitarbook.core.Note.drum(2u8, 78u8)) }
+    if ns.is_empty() { return rest() }
+    guitarbook.core.Beat.chord_notes(move ns, 480u64)
+}
+
+priv fn meas(num: u64, marker: str, tempo: u32, move beats: Vec<guitarbook.core.Beat>) -> guitarbook.core.Measure {
+    guitarbook.core.Measure {
+        number: num, beats: move beats, tempo, marker: marker.clone(), repeat_start: false, repeat_end: false,
+    }
+}
+
+priv fn lead_track() -> guitarbook.core.Track {
+    let ms: Vec<guitarbook.core.Measure> = []
+    // 1 — Intro (Em)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(0u8, 0u8), "Neon", "Em"))
+    m.push(n1(0u8, 0u8))
+    m.push(n1(1u8, 3u8))
+    m.push(n1(0u8, 0u8))
+    ms.push(meas(1u64, "Intro", 0u32, move m))
+    // 2 (Em)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(5u8, 0u8), "horizon", ""))
+    m.push(n1(5u8, 0u8))
+    m.push(n1(4u8, 2u8))
+    m.push(n1(5u8, 3u8))
+    ms.push(meas(2u64, "", 0u32, move m))
+    // 3 (G)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(5u8, 3u8), "lights", "G"))
+    m.push(n1(4u8, 5u8))
+    m.push(n1(3u8, 5u8))
+    m.push(n1(4u8, 5u8))
+    ms.push(meas(3u64, "", 0u32, move m))
+    // 4 (D)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(5u8, 5u8), "up", "D"))
+    m.push(rest())
+    m.push(n1(4u8, 5u8))
+    m.push(n1(5u8, 5u8))
+    ms.push(meas(4u64, "", 0u32, move m))
+    // 5 (Em)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(0u8, 0u8), "Burning", "Em"))
+    m.push(guitarbook.core.Beat.single(guitarbook.core.Note.with_mods(tn(2u8, 0u8), guitarbook.core.Modifiers { hammer: true }), 480u64))
+    m.push(n1(2u8, 2u8))
+    m.push(n1(0u8, 0u8))
+    ms.push(meas(5u64, "", 0u32, move m))
+    // 6 (C)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(1u8, 3u8), "through the", "C"))
+    m.push(n1(2u8, 0u8))
+    m.push(n1(2u8, 2u8))
+    m.push(n1(1u8, 3u8))
+    ms.push(meas(6u64, "", 0u32, move m))
+    // 7 (D)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(2u8, 2u8), "wire", "D"))
+    m.push(n1(3u8, 2u8))
+    m.push(n1(4u8, 2u8))
+    m.push(n1(3u8, 2u8))
+    ms.push(meas(7u64, "", 0u32, move m))
+    // 8 (B7)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(0u8, 0u8), "tonight", "B7"))
+    m.push(rest())
+    m.push(n1(2u8, 2u8))
+    m.push(rest())
+    ms.push(meas(8u64, "", 0u32, move m))
+    // 9 — Breakdown (Em, 96 bpm)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(n1(5u8, 0u8))
+    m.push(n1(5u8, 0u8))
+    m.push(n1(5u8, 0u8))
+    m.push(n1(5u8, 0u8))
+    ms.push(meas(9u64, "Breakdown", 96u32, move m))
+    // 10
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(rest())
+    m.push(guitarbook.core.Beat.with_text(n1(5u8, 0u8), "Can you", ""))
+    m.push(rest())
+    m.push(n1(5u8, 3u8))
+    ms.push(meas(10u64, "", 0u32, move m))
+    // 11 — Chorus (Em, 132 bpm)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(0u8, 0u8), "feel the", "Em"))
+    m.push(n1(0u8, 0u8))
+    m.push(n1(2u8, 0u8))
+    m.push(n1(2u8, 2u8))
+    ms.push(meas(11u64, "Chorus", 132u32, move m))
+    // 12 (C)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(1u8, 3u8), "signal", "C"))
+    m.push(n1(1u8, 3u8))
+    m.push(n1(2u8, 2u8))
+    m.push(n1(2u8, 0u8))
+    ms.push(meas(12u64, "", 0u32, move m))
+    // 13 (D)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(3u8, 2u8), "in the", "D"))
+    m.push(n1(3u8, 2u8))
+    m.push(n1(4u8, 2u8))
+    m.push(n1(3u8, 2u8))
+    ms.push(meas(13u64, "", 0u32, move m))
+    // 14 (Em)
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.with_text(n1(5u8, 0u8), "night", "Em"))
+    m.push(n1(5u8, 0u8))
+    m.push(n1(0u8, 0u8))
+    m.push(n1(5u8, 0u8))
+    ms.push(meas(14u64, "Outro", 0u32, move m))
+    guitarbook.core.Track {
+        name: "Lead Guitar", instrument: "Distortion Guitar · pista 1", program: 30u8, percussion: false,
+        tuning: guitarbook.core.standard_tuning(), measures: move ms,
+    }
+}
+
+priv fn rhythm_track() -> guitarbook.core.Track {
+    let ms: Vec<guitarbook.core.Measure> = []
+    // Progresión: Em Em G D | Em C D B7 | Em Em Em C | D Em
+    let chords: [u8; 14] = [0u8, 0u8, 3u8, 5u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 0u8, 3u8, 5u8, 0u8]
+    let i = 0u64
+    while i < 14u64 {
+        let c = if chords[i] == 0u8 { 5u8 } else { 5u8 }
+        let fr = chords[i]
+        let m: Vec<guitarbook.core.Beat> = []
+        m.push(chord3(c, fr))
+        m.push(rest())
+        m.push(chord3(c, fr))
+        m.push(rest())
+        let tempo: u32 = if i == 8u64 { 96u32 } else if i == 10u64 { 132u32 } else { 0u32 }
+        ms.push(meas(i + 1u64, "", tempo, move m))
+        i += 1u64
+    }
+    guitarbook.core.Track {
+        name: "Rhythm Guitar", instrument: "Overdrive Guitar · pista 2", program: 29u8, percussion: false,
+        tuning: guitarbook.core.standard_tuning(), measures: move ms,
+    }
+}
+
+priv fn drum_track() -> guitarbook.core.Track {
+    let ms: Vec<guitarbook.core.Measure> = []
+    let i = 0u64
+    while i < 14u64 {
+        let m: Vec<guitarbook.core.Beat> = []
+        m.push(drums(true, false, true))
+        m.push(drums(false, true, true))
+        m.push(drums(true, false, true))
+        m.push(drums(false, true, true))
+        let tempo: u32 = if i == 8u64 { 96u32 } else if i == 10u64 { 132u32 } else { 0u32 }
+        ms.push(meas(i + 1u64, "", tempo, move m))
+        i += 1u64
+    }
+    guitarbook.core.Track {
+        name: "Drums", instrument: "Drum Kit · percusión", program: 0u8, percussion: true,
+        tuning: guitarbook.core.standard_tuning(), measures: move ms,
+    }
+}
+
+/// Canción de demostración completa.
+pub fn demo_song() -> guitarbook.core.Song {
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(lead_track())
+    tracks.push(rhythm_track())
+    tracks.push(drum_track())
+    guitarbook.core.Song {
+        title: "Neon Horizon", artist: "GuitarBook Sessions", album: "Original Demo",
+        tempo: 120u32, tracks: move tracks,
+    }
+}

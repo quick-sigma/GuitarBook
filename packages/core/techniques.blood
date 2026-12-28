@@ -1,0 +1,288 @@
+/// Técnicas de ejecución (modificadores) de una nota.
+///
+/// Arquitectura en tres capas alrededor de una única estructura de datos canónica:
+///   1. DATOS      — `Modifiers`: qué técnica tiene la nota y con qué parámetros
+///                   (bend en cents, tipo de slide, velocidad de tremolo, traste de trill…).
+///                   Es lo único que construyen los adaptadores de formato (GP3–5, MusicXML).
+///   2. AUDIBLE    — `Modifiers.audible() -> Audible`: cómo debe sonar (bend/glide/vibrato/
+///                   repeticiones de tremolo, ataque ligado, compuerta de duración, dinámica).
+///                   Lo consume el sampler (directamente aquí y vía `to_bits` en el puente JS).
+///   3. VISUAL     — `Modifiers.visual() -> Visual`: qué marcas se dibujan sobre la nota.
+///                   Lo consume la vista; nunca decide cómo suena.
+/// Añadir una técnica nueva = añadir su campo/variante en `Modifiers`, su regla en
+/// `Modifiers.audible` y su marca en `Modifiers.visual`. Nada más cambia en parsers ni UI.
+///
+/// Valores tomados de la especificación real de cada formato (nada inventado):
+/// - Guitar Pro: efectos de nota (GP4/5 flags1 0x01 bend, 0x02 hammer/pull, 0x08 let-ring,
+///   0x10 grace; flags2 0x01 staccato, 0x02 palm mute, 0x04 tremolo picking, 0x08 slide,
+///   0x10 harmonic, 0x20 trill, 0x40 vibrato; GP3 versión reducida) y efectos de beat
+///   (armónico GP3, vibrato, tapping/slap/pop). Bend: puntos con valor/25 = cuartos de tono.
+/// - MusicXML: technical (hammer-on, pull-off, bend/bend-alter, slide, tap, harmonic),
+///   ornaments (trill-mark, tremolo, wavy-line) y articulations (staccato, accent).
+namespace guitarbook.core
+
+// ————————————————————————————— 1. DATOS —————————————————————————————
+
+/// Tipo de slide/glissando (Guitar Pro 5 los distingue por bits; MusicXML por tipo).
+@derive(Copy, Eq, Show)
+pub enum SlideKind {
+    None
+    Shift
+    Legato
+    OutDown
+    OutUp
+    IntoFromBelow
+    IntoFromAbove
+}
+
+/// Curva de bend: cantidad en cents (50 = ¼ de tono, 100 = ½, 200 = 1 tono…) y si regresa.
+@derive(Copy, Eq, Show)
+pub struct Bend {
+    pub cents: u16 = 0u16
+    pub release: bool = false
+}
+
+/// Velocidad del tremolo picking (subdivisión): corchea, semicorchea o fusa.
+@derive(Copy, Eq, Show)
+pub enum TremoloSpeed {
+    Eighth
+    Sixteenth
+    ThirtySecond
+}
+
+/// Trill: traste alterno (0 = sin dato, se asume un tono) y periodo GP (1/2/3).
+@derive(Copy, Eq, Show)
+pub struct Trill {
+    pub fret: u8 = 0u8
+    pub period: u8 = 2u8
+}
+
+/// Técnica de pulsación del beat (Guitar Pro: slapEffect 1/2/3).
+@derive(Copy, Eq, Show)
+pub enum Pluck {
+    Normal
+    Tap
+    Slap
+    Pop
+}
+
+/// Conjunto de técnicas de una nota (Copy, compacto). Única fuente de verdad.
+@derive(Copy, Eq, Show)
+pub struct Modifiers {
+    /// Hammer-on (en GP comparte bit con pull-off; la dirección al siguiente traste los distingue).
+    pub hammer: bool = false
+    /// Pull-off explícito (MusicXML). Si pull está activo, manda sobre hammer.
+    pub pull: bool = false
+    pub slide: SlideKind = SlideKind.None
+    pub bend: Option<Bend> = Option.None
+    pub harmonic: bool = false
+    pub palm_mute: bool = false
+    pub ghost: bool = false
+    pub dead: bool = false
+    pub accent: bool = false
+    pub vibrato: bool = false
+    pub tremolo: Option<TremoloSpeed> = Option.None
+    pub trill: Option<Trill> = Option.None
+    pub pluck: Pluck = Pluck.Normal
+    pub staccato: bool = false
+    pub let_ring: bool = false
+}
+
+/// Combina dos conjuntos de técnicas: `over` gana donde tiene un valor concreto.
+pub fn Modifiers.merged(base: Modifiers, over: Modifiers) -> Modifiers {
+    Modifiers {
+        hammer: base.hammer || over.hammer,
+        pull: base.pull || over.pull,
+        slide: if over.slide == SlideKind.None { base.slide } else { over.slide },
+        bend: if over.bend.is_some() { over.bend } else { base.bend },
+        harmonic: base.harmonic || over.harmonic,
+        palm_mute: base.palm_mute || over.palm_mute,
+        ghost: base.ghost || over.ghost,
+        dead: base.dead || over.dead,
+        accent: base.accent || over.accent,
+        vibrato: base.vibrato || over.vibrato,
+        tremolo: if over.tremolo.is_some() { over.tremolo } else { base.tremolo },
+        trill: if over.trill.is_some() { over.trill } else { base.trill },
+        pluck: if over.pluck == Pluck.Normal { base.pluck } else { over.pluck },
+        staccato: base.staccato || over.staccato,
+        let_ring: base.let_ring || over.let_ring,
+    }
+}
+
+pub fn Modifiers.is_empty(m: Modifiers) -> bool {
+    m == Modifiers {}
+}
+
+pub fn Modifiers.bend_cents(m: Modifiers) -> u16 {
+    if m.bend is .Some(b) { b.cents } else { 0u16 }
+}
+
+pub fn Modifiers.bend_release(m: Modifiers) -> bool {
+    if m.bend is .Some(b) { b.release } else { false }
+}
+
+/// Protocolo de audio (bits + códigos) que consume `web/audio.js` en la línea N del plan.
+pub fn Modifiers.to_bits(m: Modifiers) -> u32 {
+    let b: u32 = 0u32
+    if m.hammer { b |= 1u32 }
+    if m.pull { b |= 2u32 }
+    if m.slide != SlideKind.None { b |= 4u32 }
+    if m.bend.is_some() { b |= 8u32 }
+    if m.harmonic { b |= 16u32 }
+    if m.palm_mute { b |= 32u32 }
+    if m.ghost { b |= 64u32 }
+    if m.accent { b |= 128u32 }
+    if m.vibrato { b |= 256u32 }
+    if m.tremolo.is_some() { b |= 512u32 }
+    if m.pluck == Pluck.Tap { b |= 1024u32 }
+    if m.pluck == Pluck.Slap { b |= 2048u32 }
+    if m.pluck == Pluck.Pop { b |= 4096u32 }
+    if m.staccato { b |= 8192u32 }
+    if m.let_ring { b |= 16384u32 }
+    if m.dead { b |= 32768u32 }
+    if m.trill.is_some() { b |= 65536u32 }
+    b
+}
+
+// ————————————————————————————— 2. AUDIBLE —————————————————————————————
+
+/// Interpretación sonora de los modificadores: qué debe hacer el sampler.
+@derive(Copy)
+pub struct Audible {
+    pub bend: Option<Bend> = Option.None
+    pub slide: SlideKind = SlideKind.None
+    pub tremolo: Option<TremoloSpeed> = Option.None
+    pub trill: Option<Trill> = Option.None
+    pub vibrato: bool = false
+    /// Ataque ligado (sin púa): hammer, pull-off, tapping o slide legato → ataque más suave.
+    pub legato: bool = false
+    pub palm_mute: bool = false
+    pub ghost: bool = false
+    pub dead: bool = false
+    pub accent: bool = false
+    pub staccato: bool = false
+    pub let_ring: bool = false
+    /// Multiplicador de ganancia por dinámica/articulación.
+    pub gain_scale: f32 = 1.0
+    /// Fracción de la duración que suena la nota (staccato/palm mute acortan; let ring alarga).
+    pub gate: f32 = 1.0
+    /// Escala del ataque (legato lo suaviza).
+    pub attack_scale: f32 = 1.0
+    /// Vibrato: profundidad en cents y frecuencia.
+    pub vibrato_cents: f32 = 0.0
+    pub vibrato_hz: f32 = 5.5
+}
+
+pub fn SlideKind.code(k: SlideKind) -> u8 {
+    match k {
+        .None => 0u8, .Shift => 1u8, .Legato => 2u8, .OutDown => 3u8,
+        .OutUp => 4u8, .IntoFromBelow => 5u8, .IntoFromAbove => 6u8,
+    }
+}
+
+pub fn TremoloSpeed.code(s: TremoloSpeed) -> u8 {
+    match s { .Eighth => 1u8, .Sixteenth => 2u8, .ThirtySecond => 3u8 }
+}
+
+/// Subdivisiones por negra de cada velocidad de tremolo.
+pub fn TremoloSpeed.subdivisions(s: TremoloSpeed) -> u64 {
+    match s { .Eighth => 2u64, .Sixteenth => 4u64, .ThirtySecond => 8u64 }
+}
+
+pub fn TremoloSpeed.from_code(v: i64) -> TremoloSpeed {
+    if v <= 1i64 { .Eighth } else if v >= 3i64 { .ThirtySecond } else { .Sixteenth }
+}
+
+/// Deriva la interpretación sonora (sin asignaciones: todo son reglas puras).
+pub fn Modifiers.audible(m: Modifiers) -> Audible {
+    let a = Audible {}
+    a.bend = if m.bend.is_some() { m.bend } else { Option.None }
+    a.slide = m.slide
+    a.tremolo = if m.tremolo.is_some() { m.tremolo } else { Option.None }
+    a.trill = if m.trill.is_some() { m.trill } else { Option.None }
+    a.vibrato = m.vibrato
+    a.legato = m.hammer || m.pull || m.pluck == Pluck.Tap || m.slide == SlideKind.Legato || m.slide == SlideKind.Shift
+    a.palm_mute = m.palm_mute
+    a.ghost = m.ghost
+    a.dead = m.dead
+    a.accent = m.accent
+    a.staccato = m.staccato
+    a.let_ring = m.let_ring
+    let gs: f32 = 1.0
+    if m.ghost { gs *= 0.55 }
+    if m.palm_mute { gs *= 0.6 }
+    if m.accent { gs *= 1.25 }
+    if m.dead { gs *= 0.4 }
+    a.gain_scale = gs
+    let gate: f32 = 1.0
+    if m.staccato { gate = 0.38 }
+    if m.palm_mute { gate = 0.22 }
+    if m.let_ring && !m.staccato && !m.palm_mute { gate = 1.55 }
+    a.gate = gate
+    a.attack_scale = if a.legato { 0.3 } else { 1.0 }
+    if m.vibrato {
+        a.vibrato_cents = 28.0
+        a.vibrato_hz = 5.5
+    }
+    a
+}
+
+// ————————————————————————————— 3. VISUAL —————————————————————————————
+
+/// Marca de ligado (H/P): el render decide H o P según la dirección al siguiente traste.
+@derive(Copy, Eq, Show)
+pub enum Legato {
+    None
+    Hammer
+    Pull
+}
+
+/// Marca de énfasis/duración.
+@derive(Copy, Eq, Show)
+pub enum Emphasis {
+    None
+    Accent
+    Staccato
+}
+
+/// Marca de sostenimiento.
+@derive(Copy, Eq, Show)
+pub enum Hold {
+    None
+    PalmMute
+    LetRing
+}
+
+/// Interpretación visual de los modificadores: qué se dibuja sobre la nota.
+@derive(Copy, Eq, Show)
+pub struct Visual {
+    pub bend: Option<Bend> = Option.None
+    pub vibrato: bool = false
+    pub slide: SlideKind = SlideKind.None
+    pub harmonic: bool = false
+    pub tremolo: Option<TremoloSpeed> = Option.None
+    pub trill: Option<Trill> = Option.None
+    pub pluck: Pluck = Pluck.Normal
+    pub legato: Legato = Legato.None
+    pub hold: Hold = Hold.None
+    pub emphasis: Emphasis = Emphasis.None
+    pub ghost: bool = false
+    pub dead: bool = false
+}
+
+pub fn Modifiers.visual(m: Modifiers) -> Visual {
+    let v = Visual {}
+    v.bend = if m.bend.is_some() { m.bend } else { Option.None }
+    v.vibrato = m.vibrato
+    v.slide = m.slide
+    v.harmonic = m.harmonic
+    v.tremolo = if m.tremolo.is_some() { m.tremolo } else { Option.None }
+    v.trill = if m.trill.is_some() { m.trill } else { Option.None }
+    v.pluck = m.pluck
+    v.legato = if m.pull { Legato.Pull } else if m.hammer { Legato.Hammer } else { Legato.None }
+    v.hold = if m.palm_mute { Hold.PalmMute } else if m.let_ring { Hold.LetRing } else { Hold.None }
+    v.emphasis = if m.staccato { Emphasis.Staccato } else if m.accent { Emphasis.Accent } else { Emphasis.None }
+    v.ghost = m.ghost
+    v.dead = m.dead
+    v
+}

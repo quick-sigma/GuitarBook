@@ -1,0 +1,9 @@
+Package {
+    name: "guitarbook.formats"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "guitarbook.core" },
+        Dep { name: "xml" },
+    ]
+}

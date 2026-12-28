@@ -1,0 +1,332 @@
+/// Plan de reproducción (orden desplegado) y máquina de estados del transporte.
+/// Puro: el tiempo entra como parámetro y los eventos salen como datos.
+namespace guitarbook.core
+
+@derive(Copy, Eq, Show)
+pub struct TempoMark {
+    pub tick: u64
+    pub bpm: u32
+}
+
+/// Un tiempo en la línea de tiempo de reproducción.
+@derive(Copy, Eq, Show)
+pub struct PlanBeat {
+    pub track: u64
+    pub measure: u64
+    pub beat: u64
+    pub start_tick: u64
+    pub dur_ticks: u64
+    pub rest: bool
+    pub notes_count: u64
+    pub tempo: u32
+}
+
+pub struct PlaybackPlan {
+    pub beats: Vec<PlanBeat>
+    pub tempos: Vec<TempoMark>
+    /// Rango [inicio, longitud) de cada pista dentro de `beats` (ordenado por start_tick).
+    pub track_ranges: Vec<(u64, u64)>
+    pub total_ticks: u64
+    pub total_ms: f64
+    pub total_beats: u64
+}
+
+/// Orden de compases desplegando repeticiones simples (repeat_start/repeat_end).
+pub fn measure_order(song: Song) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let count = song.measure_count()
+    if count == 0u64 { return move order }
+    let track_opt = song.tracks.get_view(0)
+    if track_opt is .None { return move order }
+    let track = track_opt.unwrap_or(song.tracks.get_view(0) ?? return move order)
+    let i = 0u64
+    while i < count {
+        order.push(i)
+        let measure_opt = track.measures.get_view(i)
+        if measure_opt is .Some(measure) {
+            if measure.repeat_end {
+                if measure.repeat_start {
+                    // Apertura y cierre en el mismo compás: se repite solo ese compás.
+                    order.push(i)
+                }
+                let j = i
+                while j > 0u64 {
+                    j -= 1u64
+                    let prev_opt = track.measures.get_view(j)
+                    if prev_opt is .Some(prev) {
+                        if prev.repeat_start || j == 0u64 {
+                            if j < i && !measure.repeat_start {
+                                let k = j
+                                while k <= i {
+                                    order.push(k)
+                                    k += 1u64
+                                }
+                            }
+                            j = 0u64
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    move order
+}
+
+/// BPM vigente en un tick según las marcas de tempo.
+pub fn bpm_at(marks: [TempoMark], tick: u64) -> u32 {
+    let bpm: u32 = if marks.len() > 0u64 { marks[0u64].bpm } else { 120u32 }
+    for m in marks {
+        if m.tick <= tick { bpm = m.bpm }
+    }
+    bpm
+}
+
+/// Despliega la canción en una línea de tiempo. Los beats quedan agrupados por pista y
+/// ordenados por start_tick, de modo que `active_beat` se resuelve con búsqueda binaria.
+pub fn unfold(song: Song) -> PlaybackPlan {
+    let order = measure_order(song)
+    let n_tracks = song.tracks.len()
+    let starts: Vec<u64> = []
+    let tempos: Vec<TempoMark> = []
+    tempos.push(TempoMark { tick: 0u64, bpm: song.tempo })
+    let total_ticks: u64 = 0u64
+    let cur_tempo: u32 = song.tempo
+    for m_idx in order.view_of() {
+        let m = m_idx
+        let md: u64 = 0u64
+        for t in 0..n_tracks {
+            let track_opt = song.tracks.get_view(t)
+            if track_opt is .Some(track) {
+                let measure_opt = track.measures.get_view(m)
+                if measure_opt is .Some(measure) {
+                    if measure.tempo > 0u32 { cur_tempo = measure.tempo }
+                    let d: u64 = 0u64
+                    for b in measure.beats.view_of() { d += b.dur_ticks }
+                    if d > md { md = d }
+                }
+            }
+        }
+        if cur_tempo != tempos[tempos.len() - 1u64].bpm {
+            tempos.push(TempoMark { tick: total_ticks, bpm: cur_tempo })
+        }
+        starts.push(total_ticks)
+        total_ticks += if md > 0u64 { md } else { TICKS_PER_QUARTER * 4u64 }
+    }
+    let beats: Vec<PlanBeat> = []
+    let track_ranges: Vec<(u64, u64)> = []
+    let total_beats: u64 = 0u64
+    let t = 0u64
+    while t < n_tracks {
+        let range_start = beats.len()
+        let track_opt = song.tracks.get_view(t)
+        if track_opt is .Some(track) {
+            let k = 0u64
+            while k < order.len() {
+                let m = order[k]
+                let st_tick = starts[k]
+                let bpm = bpm_at(tempos.view_of(), st_tick)
+                let measure_opt = track.measures.get_view(m)
+                if measure_opt is .Some(measure) {
+                    let local = st_tick
+                    let bi = 0u64
+                    for b in measure.beats.view_of() {
+                        let nb = if b.rest { 0u64 } else { b.notes.len() }
+                        beats.push(PlanBeat {
+                            track: t, measure: m, beat: bi, start_tick: local, dur_ticks: b.dur_ticks,
+                            rest: b.rest, notes_count: nb, tempo: bpm,
+                        })
+                        local += b.dur_ticks
+                        bi += 1u64
+                        total_beats += 1u64
+                    }
+                }
+                k += 1u64
+            }
+        }
+        track_ranges.push((range_start, beats.len() - range_start))
+        t += 1u64
+    }
+    let plan = PlaybackPlan {
+        beats: move beats, tempos: move tempos, track_ranges: move track_ranges,
+        total_ticks, total_ms: 0.0, total_beats,
+    }
+    plan.total_ms = tick_to_ms(plan, total_ticks)
+    plan
+}
+
+/// Convierte un tick musical a milisegundos de reproducción usando las marcas de tempo.
+pub fn tick_to_ms(plan: PlaybackPlan, tick: u64) -> f64 {
+    let ms: f64 = 0.0
+    let marks = plan.tempos
+    let n = marks.len()
+    if n == 0u64 { return 0.0 }
+    let i = 0u64
+    while i < n {
+        let mark = marks[i]
+        if tick <= mark.tick { break }
+        let next_tick = if i + 1u64 < n { marks[i + 1u64].tick } else { tick }
+        let seg_end = if tick < next_tick { tick } else { next_tick }
+        let dt = (seg_end - mark.tick).to_f64()
+        ms += (dt / TICKS_PER_QUARTER.to_f64()) * (60000.0 / mark.bpm.to_f64())
+        if tick <= next_tick { break }
+        i += 1u64
+    }
+    ms
+}
+
+/// Inversa de `tick_to_ms`: milisegundos de reproducción a tick musical.
+pub fn ms_to_tick(plan: PlaybackPlan, ms: f64) -> u64 {
+    if ms <= 0.0 { return 0u64 }
+    let marks = plan.tempos
+    let n = marks.len()
+    if n == 0u64 { return 0u64 }
+    let acc_ms: f64 = 0.0
+    let i = 0u64
+    while i < n {
+        let mark = marks[i]
+        let end_tick = if i + 1u64 < n { marks[i + 1u64].tick } else { plan.total_ticks }
+        let dt = (end_tick - mark.tick).to_f64()
+        let seg_ms = (dt / TICKS_PER_QUARTER.to_f64()) * (60000.0 / mark.bpm.to_f64())
+        if ms <= acc_ms + seg_ms {
+            let within = (ms - acc_ms) / (60000.0 / mark.bpm.to_f64()) * TICKS_PER_QUARTER.to_f64()
+            if within < 0.0 { return 0u64 }
+            let t = mark.tick.to_f64() + within
+            let max_tick = end_tick
+            if t >= max_tick.to_f64() { return max_tick }
+            return t.to_u64()
+        }
+        acc_ms += seg_ms
+        i += 1u64
+    }
+    plan.total_ticks
+}
+
+/// Tiempo de reproducción activo para una pista en un tick dado (búsqueda binaria).
+pub fn active_beat(plan: PlaybackPlan, track: u64, tick: u64) -> Option<PlanBeat> {
+    if track >= plan.track_ranges.len() { return .None }
+    let range = plan.track_ranges[track]
+    let start = range.0
+    let len = range.1
+    if len == 0u64 { return .None }
+    let lo: u64 = 0u64
+    let hi: u64 = len
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        let st = plan.beats[start + mid].start_tick
+        if st <= tick { lo = mid + 1u64 } else { hi = mid }
+    }
+    if lo == 0u64 { return .None }
+    let idx = start + lo - 1u64
+    let b = plan.beats[idx]
+    if tick < b.start_tick + b.dur_ticks { .Some(b) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlayState { Stopped, Playing, Paused }
+
+/// Estado del transporte. Único dueño: la app.
+@derive(Copy, Show)
+pub struct TransportState {
+    pub state: PlayState = .Stopped
+    pub position_ms: f64 = 0.0
+    pub speed: f32 = 1.0
+    pub looping: bool = false
+}
+
+pub fn TransportState.playing(s: TransportState) -> bool {
+    s.state == .Playing
+}
+
+/// Comandos (intenciones) que entran al transporte desde la UI u otros componentes.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    Play
+    Pause
+    TogglePlay
+    Stop
+    ToggleLoop
+    SetSpeed(u32)
+    SeekTick(u64)
+    SeekFraction(u32)
+}
+
+/// Eventos (hechos) que salen del transporte como datos.
+@derive(Copy, Eq, Show)
+pub enum TransportEvent {
+    StateChanged
+    BeatChanged
+    Ended
+}
+
+/// Aplica un comando y devuelve el nuevo estado más los eventos producidos.
+pub fn apply(s: TransportState, cmd: Command, plan: PlaybackPlan) -> (TransportState, Vec<TransportEvent>) {
+    let evs: Vec<TransportEvent> = []
+    let next = s
+    match cmd {
+        .Play => {
+            let jump = if next.position_ms >= plan.total_ms - 0.001 { 0.0 } else { next.position_ms }
+            next = TransportState { state: .Playing, position_ms: jump, speed: next.speed, looping: next.looping }
+            if s.state != .Playing { evs.push(.StateChanged) }
+        }
+        .Pause => {
+            if next.state == .Playing {
+                next = TransportState { state: .Paused, position_ms: next.position_ms, speed: next.speed, looping: next.looping }
+                evs.push(.StateChanged)
+            }
+        }
+        .TogglePlay => {
+            if next.state == .Playing {
+                next = TransportState { state: .Paused, position_ms: next.position_ms, speed: next.speed, looping: next.looping }
+            } else {
+                let jump = if next.position_ms >= plan.total_ms - 0.001 { 0.0 } else { next.position_ms }
+                next = TransportState { state: .Playing, position_ms: jump, speed: next.speed, looping: next.looping }
+            }
+            evs.push(.StateChanged)
+        }
+        .Stop => {
+            next = TransportState { state: .Stopped, position_ms: 0.0, speed: next.speed, looping: next.looping }
+            evs.push(.StateChanged)
+            evs.push(.BeatChanged)
+        }
+        .ToggleLoop => {
+            next = TransportState { state: next.state, position_ms: next.position_ms, speed: next.speed, looping: !next.looping }
+            evs.push(.StateChanged)
+        }
+        .SetSpeed(pct) => {
+            let sp = pct.to_f32() / 100.0
+            next = TransportState { state: next.state, position_ms: next.position_ms, speed: sp, looping: next.looping }
+            evs.push(.StateChanged)
+        }
+        .SeekTick(tick) => {
+            next = TransportState { state: next.state, position_ms: tick_to_ms(plan, tick), speed: next.speed, looping: next.looping }
+            evs.push(.BeatChanged)
+        }
+        .SeekFraction(permille) => {
+            let f = permille.to_f64() / 1000.0
+            next = TransportState { state: next.state, position_ms: plan.total_ms * f, speed: next.speed, looping: next.looping }
+            evs.push(.BeatChanged)
+        }
+    }
+    (next, move evs)
+}
+
+/// Avanza el reloj `dt_ms` (tiempo real). Solo avanza si está reproduciendo.
+pub fn advance(s: TransportState, dt_ms: f64, plan: PlaybackPlan) -> (TransportState, Vec<TransportEvent>) {
+    let evs: Vec<TransportEvent> = []
+    if s.state != .Playing { return (s, move evs) }
+    let pos = s.position_ms + dt_ms * s.speed.to_f64()
+    let state = s.state
+    if pos >= plan.total_ms {
+        if s.looping && plan.total_ms > 0.0 {
+            let total = plan.total_ms
+            pos = pos - (pos / total).to_u64().to_f64() * total
+        } else {
+            pos = plan.total_ms
+            state = .Stopped
+            evs.push(.Ended)
+        }
+    }
+    let next = TransportState { state, position_ms: pos, speed: s.speed, looping: s.looping }
+    (next, move evs)
+}

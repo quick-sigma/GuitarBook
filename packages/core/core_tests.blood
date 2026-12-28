@@ -1,0 +1,139 @@
+namespace guitarbook.core.tests
+
+priv fn mini_song() -> guitarbook.core.Song {
+    let tuning = guitarbook.core.standard_tuning()
+    let m1: Vec<guitarbook.core.Beat> = []
+    m1.push(guitarbook.core.Beat.single(guitarbook.core.Note.fretted(0u8, 0u8, tuning), 480u64))
+    m1.push(guitarbook.core.Beat.empty(480u64))
+    m1.push(guitarbook.core.Beat.single(guitarbook.core.Note.fretted(1u8, 2u8, tuning), 480u64))
+    m1.push(guitarbook.core.Beat.empty(480u64))
+    let measures: Vec<guitarbook.core.Measure> = []
+    measures.push(guitarbook.core.Measure { number: 1u64, beats: move m1, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Lead", instrument: "Electric Guitar", percussion: false, tuning, measures: move measures })
+    guitarbook.core.Song { title: "T", artist: "A", album: "", tempo: 120u32, tracks: move tracks }
+}
+
+test "unfold conserva silencios y notas" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    assert plan.beats.len() == 4u64
+    assert plan.total_beats == 4u64
+    assert plan.beats[1u64].rest
+    assert plan.beats[2u64].notes_count == 1u64
+    assert plan.total_ticks == 1920u64
+    // 4 negras a 120 bpm = 2000 ms
+    assert (plan.total_ms - 2000.0).abs() < 0.001
+}
+
+test "tick y milisegundos son inversas" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    assert guitarbook.core.tick_to_ms(plan, 480u64) == 500.0
+    assert guitarbook.core.ms_to_tick(plan, 500.0) == 480u64
+    assert guitarbook.core.ms_to_tick(plan, 1000.0) == 960u64
+}
+
+test "el transporte reproduce, pausa, avanza y termina" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    let s0 = guitarbook.core.TransportState {}
+    let (s1, _) = guitarbook.core.apply(s0, guitarbook.core.Command.Play, plan)
+    assert s1.state == .Playing
+    let (s2, _) = guitarbook.core.advance(s1, 250.0, plan)
+    assert (s2.position_ms - 250.0).abs() < 0.001
+    let (s3, _) = guitarbook.core.apply(s2, guitarbook.core.Command.Pause, plan)
+    assert s3.state == .Paused
+    let (s4, _) = guitarbook.core.advance(s3, 250.0, plan)
+    assert (s4.position_ms - 250.0).abs() < 0.001
+    let (s5, _) = guitarbook.core.apply(s4, guitarbook.core.Command.Play, plan)
+    let (s6, evs) = guitarbook.core.advance(s5, 5000.0, plan)
+    assert s6.state == .Stopped
+    assert evs.len() == 1u64
+    assert evs[0u64] == guitarbook.core.TransportEvent.Ended
+}
+
+test "el transporte hace loop y respeta la velocidad" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    let (a, _) = guitarbook.core.apply(guitarbook.core.TransportState {}, guitarbook.core.Command.Play, plan)
+    let (b, _) = guitarbook.core.apply(a, guitarbook.core.Command.SetSpeed(200u32), plan)
+    let (c, _) = guitarbook.core.apply(b, guitarbook.core.Command.ToggleLoop, plan)
+    let (d, evs) = guitarbook.core.advance(c, 500.0, plan)
+    // 500 ms reales a 2x = 1000 ms de canción
+    assert (d.position_ms - 1000.0).abs() < 0.001
+    assert evs.is_empty()
+    let (_, evs2) = guitarbook.core.advance(d, 600.0, plan)
+    assert evs2.is_empty()
+}
+
+test "active_beat encuentra el tiempo y la percusión se modela" {
+    let tuning = guitarbook.core.standard_tuning()
+    let m: Vec<guitarbook.core.Beat> = []
+    m.push(guitarbook.core.Beat.single(guitarbook.core.Note.drum(0u8, 110u8), 480u64))
+    m.push(guitarbook.core.Beat.single(guitarbook.core.Note.drum(1u8, 90u8), 480u64))
+    let measures: Vec<guitarbook.core.Measure> = []
+    measures.push(guitarbook.core.Measure { number: 1u64, beats: move m, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Drums", instrument: "Drums", percussion: true, tuning, measures: move measures })
+    let song = guitarbook.core.Song { title: "D", artist: "", album: "", tempo: 120u32, tracks: move tracks }
+    let plan = guitarbook.core.unfold(song)
+    assert plan.beats.len() == 2u64
+    let found = guitarbook.core.active_beat(plan, 0u64, 500u64)
+    if found is .Some(b) {
+        assert b.beat == 1u64
+        assert b.rest == false
+    } else {
+        assert false
+    }
+}
+
+test "measure_order repite un compás con apertura y cierre en el mismo compás" {
+    let tuning = guitarbook.core.standard_tuning()
+    let measures: Vec<guitarbook.core.Measure> = []
+    let m1: Vec<guitarbook.core.Beat> = []
+    m1.push(guitarbook.core.Beat.empty(480u64))
+    measures.push(guitarbook.core.Measure { number: 1u64, beats: move m1, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    let m2: Vec<guitarbook.core.Beat> = []
+    m2.push(guitarbook.core.Beat.empty(480u64))
+    measures.push(guitarbook.core.Measure { number: 2u64, beats: move m2, tempo: 0u32, marker: "", repeat_start: true, repeat_end: true })
+    let m3: Vec<guitarbook.core.Beat> = []
+    m3.push(guitarbook.core.Beat.empty(480u64))
+    measures.push(guitarbook.core.Measure { number: 3u64, beats: move m3, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "T", instrument: "Guitar", program: 29u8, percussion: false, tuning, measures: move measures })
+    let song = guitarbook.core.Song { title: "R", artist: "", album: "", tempo: 120u32, tracks: move tracks }
+    let order = guitarbook.core.measure_order(song)
+    assert order.len() == 4u64
+    assert order[0u64] == 0u64
+    assert order[1u64] == 1u64
+    assert order[2u64] == 1u64
+    assert order[3u64] == 2u64
+}
+
+test "Modifiers: capas datos, audible y visual" {
+    let m = guitarbook.core.Modifiers {
+        bend: .Some(guitarbook.core.Bend { cents: 200u16, release: true }),
+        vibrato: true, palm_mute: true, accent: true, hammer: true,
+        tremolo: .Some(guitarbook.core.TremoloSpeed.Sixteenth),
+    }
+    let a = m.audible()
+    assert a.vibrato && a.palm_mute && a.legato && a.accent
+    assert a.vibrato_cents > 20.0
+    assert a.gate < 1.0
+    if a.bend is .Some(b) { assert b.cents == 200u16 && b.release } else { assert false }
+    if a.tremolo is .Some(ts) { assert guitarbook.core.TremoloSpeed.subdivisions(ts) == 4u64 } else { assert false }
+    let v = m.visual()
+    assert v.vibrato && !v.harmonic
+    assert v.hold == .PalmMute
+    assert v.emphasis == .Accent
+    assert v.legato == .Hammer
+    if v.tremolo is .Some(ts) { assert guitarbook.core.TremoloSpeed.code(ts) == 2u8 } else { assert false }
+    let bits = guitarbook.core.Modifiers.to_bits(m)
+    assert (bits & 8u32) != 0u32 && (bits & 256u32) != 0u32 && (bits & 512u32) != 0u32
+    let merged = guitarbook.core.Modifiers.merged(
+        guitarbook.core.Modifiers { hammer: true },
+        guitarbook.core.Modifiers { pull: true, slide: .Shift },
+    )
+    assert merged.hammer && merged.pull && merged.slide == .Shift
+}
