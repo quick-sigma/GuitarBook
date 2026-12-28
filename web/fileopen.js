@@ -213,11 +213,12 @@ export function initFileOpen(ui, onLoaded) {
           { id: 'prueba-gp3', label: 'prueba.gp3', hook: (node, ctx) => ctx.get('loader').loadUrl('prueba.gp3') },
           { id: 'prueba-larga', label: 'prueba_larga.musicxml', hook: (node, ctx) => ctx.get('loader').loadUrl('prueba_larga.musicxml') },
           { id: 'prueba-tecnicas', label: 'prueba_tecnicas.musicxml', hook: (node, ctx) => ctx.get('loader').loadUrl('prueba_tecnicas.musicxml') },
+          { id: 'prueba-acordes', label: 'prueba_acordes.musicxml', hook: (node, ctx) => ctx.get('loader').loadUrl('prueba_acordes.musicxml') },
           { id: 'demo', label: 'Demo integrada (recargar)', hook: (node, ctx) => ctx.get('window').reload() },
         ]
         try {
           const names = JSON.parse(window.localStorage.getItem(RECENTS_KEY) || '[]')
-          const builtIn = new Set(['prueba.musicxml', 'prueba.gp3', 'prueba_larga.musicxml', 'prueba_tecnicas.musicxml'])
+          const builtIn = new Set(['prueba.musicxml', 'prueba.gp3', 'prueba_larga.musicxml', 'prueba_tecnicas.musicxml', 'prueba_acordes.musicxml'])
           for (const name of names) {
             if (builtIn.has(name)) continue
             items.push({ id: 'recent-' + name, label: name, hook: (node, ctx) => ctx.get('loader').loadUrl(name).catch(() => ctx.get('filePicker').open()) })

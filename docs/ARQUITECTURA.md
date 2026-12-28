@@ -49,6 +49,7 @@ reproducción sincronizada. Escrito en Blood, con interfaz web (Wasm).
 | [0011](adr/0011-metronomo-y-tempo.md) | Metrónomo público y tempo configurable con slider ligado al BPM de la pista |
 | [0012](adr/0012-mastil-animado.md) | Mástil de guitarra animado (pestaña VER): dominio en Blood + motor Canvas desacoplado |
 | [0013](adr/0013-mastil-neuro-rendimiento.md) | Mástil neurocognitivo en tiempo real: 3 módulos, perfiles/modos/guía decreciente, ducking, loop A–B, LAB y tests |
+| [0014](adr/0014-predictor-acordes.md) | Predictor de acordes sin cifrar (arpegios, sweeps, bloques): dominio en Blood, grip completo en el mástil y regla sin flechas dentro de acordes |
 
 > Antes de implementar, leer [CRITICA-ARQUITECTURA.md](CRITICA-ARQUITECTURA.md): riesgos y orden de ataque recomendado.
 

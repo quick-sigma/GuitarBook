@@ -50,7 +50,8 @@ test "timeline: notas, cambio de tempo, técnicas y protocolo de texto" {
     assert spans.len() == 2u64
     assert spans[0u64].start_ms == 0u64 && spans[0u64].end_ms == 1000u64
     assert spans[1u64].start_ms == 1000u64 && spans[1u64].end_ms == 2000u64
-    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of(), spans.view_of())
+    let chs = guitarbook.fretboard.detect_chords(evs.view_of(), spans.view_of())
+    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of(), spans.view_of(), chs.view_of())
     let expected = "H 0 3\nN 0 500 2 5 60 9 100 1 0 0 0 120\nN 500 1000 1 7 66 20 0 0 1 0 0 120\nN 1000 2000 0 12 76 65536 0 0 0 0 14 60\nP 0 1000\nP 1000 2000\n"
     assert txt == expected
 }
@@ -69,4 +70,169 @@ test "timeline: pista de percusión vacía, pista inexistente y trill por defect
     assert guitarbook.fretboard.timeline(song, plan, 5u64).is_empty()
     assert guitarbook.fretboard.trill_fret(5u8, guitarbook.core.Modifiers {}) == 0u8
     assert guitarbook.fretboard.trill_fret(5u8, guitarbook.core.Modifiers { trill: .Some(guitarbook.core.Trill { fret: 0u8, period: 2u8 }) }) == 7u8
+}
+priv fn cev(start: u64, end: u64, string: u8, fret: u8, midi: u8, lr: bool) -> guitarbook.fretboard.FretEvent {
+    guitarbook.fretboard.FretEvent { start_ms: start, end_ms: end, string, fret, midi, mods: guitarbook.core.Modifiers { let_ring: lr }, bpm: 100u32 }
+}
+
+priv fn cmeasure(a: u64, b: u64) -> guitarbook.fretboard.FretMeasure {
+    guitarbook.fretboard.FretMeasure { start_ms: a, end_ms: b }
+}
+
+priv fn push_pattern(mut out: Vec<guitarbook.fretboard.FretEvent>, ms0: u64, ss: [u8; 5], fs: [u8; 5], mids: [u8; 5], step: u64, lr: bool) {
+    let k = 0u64
+    while k < 16u64 {
+        let idx = k % 5u64
+        out.push(cev(ms0 + k * step, ms0 + k * step + step, ss[idx], fs[idx], mids[idx], lr))
+        k += 1u64
+    }
+}
+
+test "acordes: arpegio Cmaj7 y B7 con let ring (tipo Art of Life)" {
+    let c_s: [u8; 5] = [4u8, 3u8, 2u8, 1u8, 0u8]
+    let c_f: [u8; 5] = [3u8, 2u8, 0u8, 0u8, 0u8]
+    let c_m: [u8; 5] = [48u8, 52u8, 55u8, 59u8, 64u8]
+    let b_s: [u8; 5] = [4u8, 3u8, 2u8, 1u8, 0u8]
+    let b_f: [u8; 5] = [2u8, 1u8, 2u8, 0u8, 2u8]
+    let b_m: [u8; 5] = [47u8, 51u8, 57u8, 59u8, 66u8]
+    let evs: Vec<guitarbook.fretboard.FretEvent> = []
+    let ms: Vec<guitarbook.fretboard.FretMeasure> = []
+    push_pattern(mut evs, 0u64, c_s, c_f, c_m, 150u64, true)
+    push_pattern(mut evs, 2400u64, b_s, b_f, b_m, 150u64, true)
+    push_pattern(mut evs, 4800u64, c_s, c_f, c_m, 150u64, true)
+    ms.push(cmeasure(0u64, 2400u64))
+    ms.push(cmeasure(2400u64, 4800u64))
+    ms.push(cmeasure(4800u64, 7200u64))
+    let chs = guitarbook.fretboard.detect_chords(evs.view_of(), ms.view_of())
+    assert chs.len() == 3u64
+    // Cmaj7 (C E G B), bajo C, confianza alta
+    assert chs[0u64].start_ms == 0u64 && chs[0u64].end_ms == 2400u64
+    assert chs[0u64].root == 0u8 && chs[0u64].quality == 10u8 && chs[0u64].bass == 0u8
+    assert chs[0u64].confidence >= 93u8 && chs[0u64].tones_mask == 2193u32
+    // B7 (B D# F# A), bajo B
+    assert chs[1u64].start_ms == 2400u64 && chs[1u64].end_ms == 4800u64
+    assert chs[1u64].root == 11u8 && chs[1u64].quality == 9u8 && chs[1u64].bass == 11u8
+    assert chs[1u64].confidence >= 93u8 && chs[1u64].tones_mask == 2632u32
+    // Cmaj7 de nuevo
+    assert chs[2u64].root == 0u8 && chs[2u64].quality == 10u8
+}
+
+test "acordes: compases repetidos se fusionan y los silencios no" {
+    let evs: Vec<guitarbook.fretboard.FretEvent> = []
+    let ms: Vec<guitarbook.fretboard.FretMeasure> = []
+    // Dos compases seguidos de La menor (A2 C3 E3: 45, 48, 52)
+    evs.push(cev(0u64, 500u64, 4u8, 0u8, 45u8, false))
+    evs.push(cev(0u64, 500u64, 3u8, 2u8, 48u8, false))
+    evs.push(cev(0u64, 500u64, 2u8, 2u8, 52u8, false))
+    evs.push(cev(1000u64, 1500u64, 4u8, 0u8, 45u8, false))
+    evs.push(cev(1000u64, 1500u64, 3u8, 2u8, 48u8, false))
+    evs.push(cev(1000u64, 1500u64, 2u8, 2u8, 52u8, false))
+    // compás 3 vacío, compás 4 otra vez Am
+    evs.push(cev(3000u64, 3500u64, 4u8, 0u8, 45u8, false))
+    evs.push(cev(3000u64, 3500u64, 3u8, 2u8, 48u8, false))
+    evs.push(cev(3000u64, 3500u64, 2u8, 2u8, 52u8, false))
+    ms.push(cmeasure(0u64, 1000u64))
+    ms.push(cmeasure(1000u64, 2000u64))
+    ms.push(cmeasure(2000u64, 3000u64))
+    ms.push(cmeasure(3000u64, 4000u64))
+    let chs = guitarbook.fretboard.detect_chords(evs.view_of(), ms.view_of())
+    assert chs.len() == 2u64
+    assert chs[0u64].start_ms == 0u64 && chs[0u64].end_ms == 2000u64
+    assert chs[0u64].root == 9u8 && chs[0u64].quality == 1u8 && chs[0u64].bass == 9u8
+    assert chs[1u64].start_ms == 3000u64 && chs[1u64].end_ms == 4000u64
+}
+
+test "acordes: dos acordes por compás se dividen en mitades" {
+    let evs: Vec<guitarbook.fretboard.FretEvent> = []
+    let ms: Vec<guitarbook.fretboard.FretMeasure> = []
+    // 1.ª mitad: Do mayor (C3 E3 G3: 48, 52, 55) / 2.ª mitad: Sol mayor (G2 B2 D3: 43, 47, 50)
+    evs.push(cev(0u64, 400u64, 4u8, 3u8, 48u8, false))
+    evs.push(cev(100u64, 400u64, 3u8, 2u8, 52u8, false))
+    evs.push(cev(200u64, 400u64, 2u8, 0u8, 55u8, false))
+    evs.push(cev(1000u64, 1400u64, 4u8, 2u8, 47u8, false))
+    evs.push(cev(1100u64, 1400u64, 3u8, 0u8, 50u8, false))
+    evs.push(cev(1200u64, 1400u64, 5u8, 3u8, 43u8, false))
+    ms.push(cmeasure(0u64, 2000u64))
+    let chs = guitarbook.fretboard.detect_chords(evs.view_of(), ms.view_of())
+    assert chs.len() == 2u64
+    assert chs[0u64].start_ms == 0u64 && chs[0u64].end_ms == 1000u64
+    assert chs[0u64].root == 0u8 && chs[0u64].quality == 0u8 && chs[0u64].bass == 0u8
+    assert chs[1u64].start_ms == 1000u64 && chs[1u64].end_ms == 2000u64
+    assert chs[1u64].root == 7u8 && chs[1u64].quality == 0u8 && chs[1u64].bass == 7u8
+}
+
+test "acordes: power chord, inversión slash y calidad de séptimas" {
+    // D5 (D + A)
+    let e1: Vec<guitarbook.fretboard.FretEvent> = []
+    let m1: Vec<guitarbook.fretboard.FretMeasure> = []
+    e1.push(cev(0u64, 400u64, 3u8, 0u8, 50u8, false))
+    e1.push(cev(0u64, 400u64, 2u8, 2u8, 57u8, false))
+    m1.push(cmeasure(0u64, 1000u64))
+    let c1 = guitarbook.fretboard.detect_chords(e1.view_of(), m1.view_of())
+    assert c1.len() == 1u64 && c1[0u64].root == 2u8 && c1[0u64].quality == 2u8 && c1[0u64].bass == 2u8 && c1[0u64].confidence == 84u8
+    // D/F# (F#2 D3 A3)
+    let e2: Vec<guitarbook.fretboard.FretEvent> = []
+    let m2: Vec<guitarbook.fretboard.FretMeasure> = []
+    e2.push(cev(0u64, 400u64, 5u8, 2u8, 42u8, false))
+    e2.push(cev(0u64, 400u64, 3u8, 0u8, 50u8, false))
+    e2.push(cev(0u64, 400u64, 2u8, 2u8, 57u8, false))
+    m2.push(cmeasure(0u64, 1000u64))
+    let c2 = guitarbook.fretboard.detect_chords(e2.view_of(), m2.view_of())
+    assert c2.len() == 1u64 && c2[0u64].root == 2u8 && c2[0u64].quality == 0u8 && c2[0u64].bass == 6u8
+    // Bdim (B D F: 47, 50, 53)
+    let e3: Vec<guitarbook.fretboard.FretEvent> = []
+    let m3: Vec<guitarbook.fretboard.FretMeasure> = []
+    e3.push(cev(0u64, 400u64, 4u8, 2u8, 47u8, false))
+    e3.push(cev(0u64, 400u64, 3u8, 0u8, 50u8, false))
+    e3.push(cev(0u64, 400u64, 2u8, 3u8, 53u8, false))
+    m3.push(cmeasure(0u64, 1000u64))
+    let c3 = guitarbook.fretboard.detect_chords(e3.view_of(), m3.view_of())
+    assert c3.len() == 1u64 && c3[0u64].root == 11u8 && c3[0u64].quality == 5u8
+    // Dsus4 (D G A: 50, 55, 57)
+    let e4: Vec<guitarbook.fretboard.FretEvent> = []
+    let m4: Vec<guitarbook.fretboard.FretMeasure> = []
+    e4.push(cev(0u64, 400u64, 3u8, 0u8, 50u8, false))
+    e4.push(cev(0u64, 400u64, 2u8, 0u8, 55u8, false))
+    e4.push(cev(0u64, 400u64, 2u8, 2u8, 57u8, false))
+    m4.push(cmeasure(0u64, 1000u64))
+    let c4 = guitarbook.fretboard.detect_chords(e4.view_of(), m4.view_of())
+    assert c4.len() == 1u64 && c4[0u64].root == 2u8 && c4[0u64].quality == 4u8
+}
+
+test "acordes: sin evidencia suficiente no se emite nada" {
+    let ms: Vec<guitarbook.fretboard.FretMeasure> = []
+    ms.push(cmeasure(0u64, 1000u64))
+    // Una sola nota repetida → nada
+    let e1: Vec<guitarbook.fretboard.FretEvent> = []
+    e1.push(cev(0u64, 400u64, 4u8, 3u8, 48u8, false))
+    e1.push(cev(400u64, 800u64, 4u8, 3u8, 48u8, false))
+    assert guitarbook.fretboard.detect_chords(e1.view_of(), ms.view_of()).is_empty()
+    // Díada ambigua Do+Mi (no es 5.ª) → nada
+    let e2: Vec<guitarbook.fretboard.FretEvent> = []
+    e2.push(cev(0u64, 400u64, 4u8, 3u8, 48u8, false))
+    e2.push(cev(0u64, 400u64, 3u8, 2u8, 52u8, false))
+    assert guitarbook.fretboard.detect_chords(e2.view_of(), ms.view_of()).is_empty()
+    // Cromatismo Do-Do#-Re-Re# → nada
+    let e3: Vec<guitarbook.fretboard.FretEvent> = []
+    e3.push(cev(0u64, 200u64, 4u8, 3u8, 48u8, false))
+    e3.push(cev(200u64, 400u64, 4u8, 4u8, 49u8, false))
+    e3.push(cev(400u64, 600u64, 4u8, 5u8, 50u8, false))
+    e3.push(cev(600u64, 800u64, 4u8, 6u8, 51u8, false))
+    assert guitarbook.fretboard.detect_chords(e3.view_of(), ms.view_of()).is_empty()
+    // Silencio total → nada
+    let e4: Vec<guitarbook.fretboard.FretEvent> = []
+    assert guitarbook.fretboard.detect_chords(e4.view_of(), ms.view_of()).is_empty()
+}
+
+test "acordes: protocolo C en to_text" {
+    let evs: Vec<guitarbook.fretboard.FretEvent> = []
+    let ms: Vec<guitarbook.fretboard.FretMeasure> = []
+    evs.push(cev(0u64, 500u64, 4u8, 3u8, 48u8, false))
+    evs.push(cev(0u64, 500u64, 3u8, 2u8, 52u8, false))
+    evs.push(cev(0u64, 500u64, 2u8, 0u8, 55u8, false))
+    ms.push(cmeasure(0u64, 1000u64))
+    let chs = guitarbook.fretboard.detect_chords(evs.view_of(), ms.view_of())
+    assert chs.len() == 1u64
+    let txt = guitarbook.fretboard.to_text(0u64, evs.view_of(), ms.view_of(), chs.view_of())
+    assert txt == "H 0 3\nN 0 500 4 3 48 0 0 0 0 0 0 100\nN 0 500 3 2 52 0 0 0 0 0 0 100\nN 0 500 2 0 55 0 0 0 0 0 0 100\nP 0 1000\nC 0 1000 0 0 0 99 0 145\n"
 }

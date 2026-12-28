@@ -27,7 +27,8 @@ Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https:
   - Técnicas con codificación dual (color + forma + etiqueta): bend que deforma la cuerda (con release), vibrato ondulado, armónico en rombo, tap con doble anillo, slap/pop, trill alternando trastes, trémolo, slides con flechas, palm mute, let ring, staccato, acentos, ghost y dead.
   - **Ajustes del mástil** (`⚙ Ajustes` o panel `#gb-fret-opts-pop`): perfiles **Aprender / Estudiar / Pro** (reversión de experticia), modos **Ver / Escuchar / Tocar**, pista **Suena / Atenuada / Silencio** en modo Tocar (ducking no persistente de la pista seleccionada), **Ayudas** decrecientes (Completas → Medias → Mínimas → Solo audio), **Loop A–B** por compás con **auto-tempo** (+2/+5/+10 BPM por vuelta) y **cuenta atrás** de un compás, y **SYNC** (±150 ms). Respeta `prefers-reduced-motion`; atajos `V` (VER) y `M` (metrónomo).
   - **Rendimiento en tiempo real**: dos canvases (capa fija cacheada + capa dinámica sin `shadowBlur` ni gradientes por frame), DPR con presupuesto de ~1,5 MP, bucle rAF capado a ~60 fps con modo adaptativo ~30 fps, sondeos Wasm throttled, `ResizeObserver` sin lecturas de layout por frame y salto de repintados en silencios/percusión. Métricas en `window.__gbFretboard.state().perf`.
-  - **Pestaña LAB** (`lab.html`, enlace `LAB` en la barra de estado): 18 pruebas automáticas en navegador (modelo + píxeles), escenario interactivo con reloj/audio simulados y galería visual de 14 casos.
+  - **Predictor de acordes sin cifrar** (ADR 0014): infiere el acorde a partir de las notas reales por compás/patrón (arpegios con *let ring*, *sweep picking*, bloques, power chords, inversiones) con 22 calidades; si no hay evidencia suficiente no muestra nada. En el mástil dibuja el **grip completo** en menta con grados (`R, 3, 5, ♭7…`), las notas reales se encienden encima y **dentro de un acorde no se dibujan flechas ni conectores** (sólo técnicas reales). Chip `Cmaj7 · 97%` en cabecera; ajuste `ACORDE: Mostrar / Ocultar`; en Pro sólo el nombre y en Solo audio se oculta.
+  - **Pestaña LAB** (`lab.html`, enlace `LAB` en la barra de estado): 25 pruebas automáticas en navegador (modelo + píxeles, incluidas las de acordes predichos), escenario interactivo con reloj/audio simulados y galería visual de 21 casos.
   - Investigación y decisiones: [docs/INVESTIGACION-MASTIL-NEURO.md](docs/INVESTIGACION-MASTIL-NEURO.md) · [ADR 0012](docs/adr/0012-mastil-animado.md) · [ADR 0013](docs/adr/0013-mastil-neuro-rendimiento.md).
 - **Audio**:
   - Sampler propio de **SoundFont 2 (PCM 16-bit)** y **SF3 (Ogg Vorbis)** en `web/soundfont.js`, sin dependencias, con decodificación perezosa y precarga de las muestras de la canción.
@@ -39,7 +40,7 @@ Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https:
 
 Al abrir la app se carga la canción original **«Neon Horizon»** (3 pistas: Lead, Rhythm, Drums; 14 compases, letras, percusión, cambio de tempo). No se incluye ninguna tablatura con derechos de autor. En *Archivo → Recientes* hay archivos de prueba **sintéticos**:
 
-- `prueba.musicxml`, `prueba_larga.musicxml` (40 compases, para probar scroll/ventanas), `prueba_tecnicas.musicxml` (bends, hammer, vibrato, tremolo, slide, tap, armónico, staccato, trill) y `prueba.gp3` (GP3 generado para probar acordes, letra, percusión, hammer y armónico).
+- `prueba.musicxml`, `prueba_larga.musicxml` (40 compases, para probar scroll/ventanas), `prueba_tecnicas.musicxml` (bends, hammer, vibrato, tremolo, slide, tap, armónico, staccato, trill), `prueba_acordes.musicxml` (arpegios Cmaj7/B7 sin cifrar, dos acordes por compás y D/F♯ para el predictor) y `prueba.gp3` (GP3 generado para probar acordes, letra, percusión, hammer y armónico).
 
 ## Probar ahora
 
@@ -74,12 +75,12 @@ Requisitos: **Blood 0.0.25** (`curl -fsSL https://blood-lang.org/install.sh | sh
 ./scripts/blood_build.sh test guitarbook/formats   # parsers GP3–5 y MusicXML
 ./scripts/blood_build.sh test guitarbook/sheet     # layout
 ./scripts/blood_build.sh test guitarbook/fretboard # dominio del mástil (línea de tiempo, compases, protocolo)
-node --test web/tests/fretboard.test.mjs           # 11 tests JS del modelo del mástil
+node --test web/tests/fretboard.test.mjs web/tests/chord.test.mjs   # 20 tests JS (mástil + predictor de acordes)
 ./scripts/blood_build.sh web                       # reconstruye web/surface.wasm + host JS
 ```
 
 **Pruebas visuales**: abre `web/lab.html` (o la pestaña **LAB** de la barra de estado) para ejecutar
-las 18 pruebas en navegador (modelo + píxeles), usar el escenario interactivo y ver la galería de
+las 25 pruebas en navegador (modelo + píxeles), usar el escenario interactivo y ver la galería de
 técnicas.
 
 El script de build copia los paquetes de Blood desde el checkout y aplica `scripts/patch_host.py` para exponer el puente de audio/carga de archivos en el host web.
@@ -90,18 +91,18 @@ El script de build copia los paquetes de Blood desde el checkout y aplica `scrip
 packages/core        dominio puro: score (Song, Note.mods, percusión), techniques (datos/audible/visual),
                      playback (unfold, PlaybackPlan, transporte) — sin E/S ni UI
 packages/formats     detect + adaptadores GP3–5 (gp_binary) y MusicXML (musicxml) → core
-packages/fretboard   dominio del mástil: Song + PlaybackPlan → línea de tiempo de notas/técnicas y protocolo de texto
+packages/fretboard   dominio del mástil: timeline.blood (notas/técnicas/compases) + chords.blood (predictor de acordes) → protocolo de texto
 packages/sheet       maquetación: Song + ventana → cajas por sistema/compás/tiempo (O(1) lookups)
 packages/app         UI MVU: Model/Msg/on/draw, demo original, etiquetas de técnica, canvas
 packages/web         exportaciones Wasm (open_surface/step_surface, gb_audio_slice, gb_advance, gb_load…)
 web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, menú (signals/DI), soundfonts/,
-                     fretboard-model.js (datos/reglas puro), fretboard-render.js (Canvas2D), fretboard.js (motor),
-                     lab.html + lab.js (laboratorio de pruebas visuales), tests/fretboard.test.mjs
+                     fretboard-model.js (datos/reglas puro + acordes/voicing), fretboard-render.js (Canvas2D), fretboard.js (motor),
+                     lab.html + lab.js (laboratorio de pruebas visuales), tests/fretboard.test.mjs + tests/chord.test.mjs
 scripts/             blood_build.sh (stage/test/web) y patch_host.py
-docs/                arquitectura, crítica, sonido, investigación neurocognitiva y ADRs 0001–0013
+docs/                arquitectura, crítica, sonido, investigación neurocognitiva y ADRs 0001–0014
 ```
 
-Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [INVESTIGACIÓN-MASTIL-NEURO](docs/INVESTIGACION-MASTIL-NEURO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [0011](docs/adr/0011-metronomo-y-tempo.md); mástil animado: [0012](docs/adr/0012-mastil-animado.md); neurocognitivo y tiempo real: [0013](docs/adr/0013-mastil-neuro-rendimiento.md)).
+Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [INVESTIGACIÓN-MASTIL-NEURO](docs/INVESTIGACION-MASTIL-NEURO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [0011](docs/adr/0011-metronomo-y-tempo.md); mástil animado: [0012](docs/adr/0012-mastil-animado.md); neurocognitivo y tiempo real: [0013](docs/adr/0013-mastil-neuro-rendimiento.md); predictor de acordes: [0014](docs/adr/0014-predictor-acordes.md)).
 
 ## Bancos de sonido y créditos
 

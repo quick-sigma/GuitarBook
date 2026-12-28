@@ -5,7 +5,8 @@
 import {
   parsePlan, buildLinks, computeGeometry, computeHand, fingerOf, ghostTier, makeWindows,
   normalizeSettings, visualPolicy, measureAt, loopMarkA, loopMarkB, applyCalibration, nextAutoBpm,
-  sceneActive, PROFILES, STR_COLORS, C_BEND, C_HARM, C_TAP, C_CROSS, C_HAND, TAU,
+  sceneActive, PROFILES, STR_COLORS, C_BEND, C_HARM, C_TAP, C_CROSS, C_HAND, C_CHORD, TAU,
+  chordMask, chordLabel, degreeLabel, chordAt, chordForNoteStart, chordVoicing, handFromVoicing,
   F_HAMMER, F_PULL, F_SLIDE, F_BEND, F_HARMONIC, F_PALM, F_GHOST, F_ACCENT, F_VIBRATO, F_TREMOLO,
   F_TAP, F_SLAP, F_POP, F_STACCATO, F_LETRING, F_DEAD, F_TRILL,
 } from './fretboard-model.js'
@@ -18,20 +19,52 @@ const midiOf = (s, f) => TUNING[s] + f
 function note(start, end, s, f, flags, extra) {
   return Object.assign({ start, end, s, f, flags: flags || 0, midi: midiOf(s, f), bend: 0, bendRel: 0, slide: 0, trem: 0, trill: 0, bpm: 100 }, extra || {})
 }
-function makePlan(notes, measures) {
+function makePlan(notes, measures, chords) {
   const lines = ['H 0 ' + notes.length]
   for (const n of notes) {
     lines.push(['N', n.start, n.end, n.s, n.f, n.midi, n.flags, n.bend || 0, n.bendRel ? 1 : 0, n.slide || 0, n.trem || 0, n.trill || 0, n.bpm || 100].join(' '))
   }
   for (const m of measures) lines.push('P ' + m[0] + ' ' + m[1])
+  for (const c of (chords || [])) {
+    const mask = c.mask !== undefined ? c.mask : chordMask(c.root, c.quality)
+    lines.push(['C', c.start, c.end, c.root, c.quality, c.bass, c.conf === undefined ? 96 : c.conf, c.source || 0, mask].join(' '))
+  }
   return lines.join('\n')
 }
-function planFrom(notes, measures) {
+function planFrom(notes, measures, chords) {
   let end = 0
   for (const n of notes) if (n.end > end) end = n.end
   if (!measures || !measures.length) measures = [[0, end]]
   if (measures[measures.length - 1][1] < end) measures = measures.concat([[measures[measures.length - 1][1], end]])
-  return makePlan(notes, measures)
+  return makePlan(notes, measures, chords)
+}
+
+// Arpegio de semicorcheas con let ring tipo Art of Life: Cmaj7 ↔ B7 (sin cifrado en la tab;
+// las líneas C representan la salida del detector de acordes de Blood).
+function buildArtArpeggio() {
+  const step = 150
+  const cS = [4, 3, 2, 1, 0], cF = [3, 2, 0, 0, 0], cM = [48, 52, 55, 59, 64]
+  const bS = [4, 3, 2, 1, 0], bF = [2, 1, 2, 0, 2], bM = [47, 51, 57, 59, 66]
+  const order = [0, 1, 2, 3, 4, 3, 2, 1]
+  const notes = []
+  const pushPat = (base, ss, ff, mm) => {
+    for (let k = 0; k < 16; k++) {
+      const i = order[k % 8]
+      notes.push(note(base + k * step, base + k * step + step, ss[i], ff[i], F_LETRING, { midi: mm[i], bpm: 100 }))
+    }
+  }
+  pushPat(0, cS, cF, cM)
+  pushPat(2400, bS, bF, bM)
+  pushPat(4800, cS, cF, cM)
+  pushPat(7200, bS, bF, bM)
+  const measures = [[0, 2400], [2400, 4800], [4800, 7200], [7200, 9600]]
+  const chords = [
+    { start: 0, end: 2400, root: 0, quality: 10, bass: 0, conf: 97 },
+    { start: 2400, end: 4800, root: 11, quality: 9, bass: 11, conf: 97 },
+    { start: 4800, end: 7200, root: 0, quality: 10, bass: 0, conf: 97 },
+    { start: 7200, end: 9600, root: 11, quality: 9, bass: 11, conf: 97 },
+  ]
+  return { text: planFrom(notes, measures, chords), duration: 9600, measures, chords, notes }
 }
 
 // ————————————————————————————— casos (escenario + galería) —————————————————————————————
@@ -132,6 +165,79 @@ const CASES = [
     desc: 'Nota, 2,6 s de silencio y otra nota: sin elementos en la ventana visible el bucle no repinta.',
     build() { return { text: planFrom([note(0, 400, 0, 3, 0), note(3000, 3400, 0, 5, 0)], [[0, 1700], [1700, 3400]]), duration: 3400 } },
   },
+  {
+    id: 'chord-arpeggio', label: 'Acorde: arpegio Cmaj7 ↔ B7', bpm: 100, preview: 520,
+    desc: 'Arpegio de semicorcheas con let ring (tipo Art of Life) sin cifrar: el detector infiere Cmaj7 y B7; el mástil muestra el grip completo (R, 3, 5, 7) y las notas se encienden encima, sin flechas.',
+    build() { return buildArtArpeggio() },
+  },
+  {
+    id: 'chord-block', label: 'Acorde: bloque C → Am', bpm: 100, preview: 300,
+    desc: 'Acordes en bloque sin cifrar (Do mayor x32010 → La menor x02210): grip completo y nombre del acorde.',
+    build() {
+      const notes = [
+        note(0, 900, 4, 3, 0, { midi: 48 }), note(0, 900, 3, 2, 0, { midi: 52 }), note(0, 900, 2, 0, 0, { midi: 55 }), note(0, 900, 1, 1, 0, { midi: 60 }), note(0, 900, 0, 0, 0, { midi: 64 }),
+        note(1000, 1900, 4, 0, 0, { midi: 45 }), note(1000, 1900, 3, 2, 0, { midi: 52 }), note(1000, 1900, 2, 2, 0, { midi: 57 }), note(1000, 1900, 1, 1, 0, { midi: 60 }), note(1000, 1900, 0, 0, 0, { midi: 64 }),
+      ]
+      const chords = [{ start: 0, end: 1000, root: 0, quality: 0, bass: 0, conf: 99 }, { start: 1000, end: 2000, root: 9, quality: 1, bass: 9, conf: 99 }]
+      return { text: planFrom(notes, [[0, 1000], [1000, 2000]], chords), duration: 2000 }
+    },
+  },
+  {
+    id: 'chord-sweep', label: 'Acorde: sweep picking (D)', bpm: 100, preview: 230,
+    desc: 'Sweep picking de Re mayor (D–F♯–A–D–A–F♯) sin cifrar: el acorde aparece completo mientras las notas caen una a una.',
+    build() {
+      const seq = [[4, 5, 50], [3, 4, 54], [2, 2, 57], [1, 3, 62], [2, 2, 57], [3, 4, 54]]
+      const notes = seq.map((x, k) => note(k * 180, k * 180 + 180, x[0], x[1], 0, { midi: x[2] }))
+      const chords = [{ start: 0, end: 1200, root: 2, quality: 0, bass: 2, conf: 98 }]
+      return { text: planFrom(notes, [[0, 1200]], chords), duration: 1200 }
+    },
+  },
+  {
+    id: 'chord-power', label: 'Acorde: power chord G5', bpm: 100, preview: 220,
+    desc: 'Sólo raíz + quinta (G–D–G): el detector lo etiqueta como G5 (calidad abierta, confianza menor) sin inventar mayor/menor.',
+    build() {
+      const notes = [note(0, 1000, 5, 3, 0, { midi: 43 }), note(0, 1000, 4, 5, 0, { midi: 50 }), note(0, 1000, 3, 5, 0, { midi: 55 })]
+      const chords = [{ start: 0, end: 1000, root: 7, quality: 2, bass: 7, conf: 84 }]
+      return { text: planFrom(notes, [[0, 1000]], chords), duration: 1000 }
+    },
+  },
+  {
+    id: 'chord-progression', label: 'Acorde: progresión C–G–Am–F', bpm: 100, preview: 1500,
+    desc: 'Cuatro compases, un acorde por compás: Do, Sol, La menor y Fa. El chip y el grip cambian al cambiar de compás.',
+    build() {
+      const mk = (t0, list, mi) => list.map(x => note(t0, t0 + 800, x[0], x[1], 0, { midi: x[2] }))
+      const notes = [
+        ...mk(0, [[4, 3, 48], [3, 2, 52], [2, 0, 55]]),
+        ...mk(1000, [[5, 3, 43], [4, 2, 47], [3, 0, 50]]),
+        ...mk(2000, [[4, 0, 45], [1, 1, 60], [0, 0, 64]]),
+        ...mk(3000, [[5, 1, 41], [4, 3, 48], [2, 2, 57]]),
+      ]
+      const chords = [
+        { start: 0, end: 1000, root: 0, quality: 0, bass: 0, conf: 99 },
+        { start: 1000, end: 2000, root: 7, quality: 0, bass: 7, conf: 99 },
+        { start: 2000, end: 3000, root: 9, quality: 1, bass: 9, conf: 99 },
+        { start: 3000, end: 4000, root: 5, quality: 0, bass: 5, conf: 99 },
+      ]
+      return { text: planFrom(notes, [[0, 1000], [1000, 2000], [2000, 3000], [3000, 4000]], chords), duration: 4000 }
+    },
+  },
+  {
+    id: 'chord-slash', label: 'Acorde: inversión D/F♯', bpm: 100, preview: 300,
+    desc: 'Re mayor con Fa♯ en el bajo (F♯–D–A): se etiqueta D/F♯ y el grip respeta el bajo.',
+    build() {
+      const notes = [note(0, 900, 5, 2, 0, { midi: 42 }), note(0, 900, 3, 0, 0, { midi: 50 }), note(0, 900, 2, 2, 0, { midi: 57 })]
+      const chords = [{ start: 0, end: 1000, root: 2, quality: 0, bass: 6, conf: 97 }]
+      return { text: planFrom(notes, [[0, 1000]], chords), duration: 1000 }
+    },
+  },
+  {
+    id: 'chord-none', label: 'Melodía sin acorde (N.C.)', bpm: 100, preview: 330,
+    desc: 'Melodía de tres notas sin acorde detectable: no se dibuja ningún overlay de acorde y se mantienen los arcos/conectores melódicos.',
+    build() {
+      const notes = [note(0, 400, 0, 3, 0, { midi: 67 }), note(400, 800, 4, 2, 0, { midi: 47 }), note(800, 1200, 2, 5, 0, { midi: 60 })]
+      return { text: planFrom(notes, [[0, 1200]]), duration: 1200 }
+    },
+  },
 ]
 const caseById = (id) => CASES.find(c => c.id === id) || CASES[0]
 
@@ -152,6 +258,30 @@ function countColor(img, hex, tol, reg) {
       const i = (y * img.w + x) * 4
       if (img.data[i + 3] < 80) continue
       if (Math.abs(img.data[i] - r0) <= tol && Math.abs(img.data[i + 1] - g0) <= tol && Math.abs(img.data[i + 2] - b0) <= tol) n++
+    }
+  }
+  return n
+}
+// "Menta" del acorde: verde claramente dominante sobre rojo y azul (excluye cian, ámbar, rosa y texto claro).
+function countMint(img, reg) {
+  let n = 0
+  for (let y = reg.y0; y < reg.y1; y++) {
+    for (let x = reg.x0; x < reg.x1; x++) {
+      const i = (y * img.w + x) * 4
+      const a = img.data[i + 3], r = img.data[i], g = img.data[i + 1], b = img.data[i + 2]
+      if (a > 40 && g > 105 && r < g * 0.72 && g - b > 14) n++
+    }
+  }
+  return n
+}
+// "Rosa" de conector entre cuerdas (C_CROSS): rojo y azul altos, verde bajo. Excluye morado (#c39bff) y ámbar.
+function countPink(img, reg) {
+  let n = 0
+  for (let y = reg.y0; y < reg.y1; y++) {
+    for (let x = reg.x0; x < reg.x1; x++) {
+      const i = (y * img.w + x) * 4
+      const a = img.data[i + 3], r = img.data[i], g = img.data[i + 1], b = img.data[i + 2]
+      if (a > 150 && r > 170 && g < 175 && b > 135 && r - g > 65 && b - g > 30) n++
     }
   }
   return n
@@ -367,6 +497,108 @@ const TESTS = [
     },
   },
   {
+    name: 'modelo: acordes (etiquetas, grados, grip, mano estable)', fn() {
+      check(chordLabel({ root: 0, quality: 10, bass: 0 }) === 'Cmaj7' && chordLabel({ root: 2, quality: 0, bass: 6 }) === 'D/F#' && chordLabel({ root: 11, quality: 9, bass: 11 }) === 'B7', 'etiquetas')
+      check(degreeLabel(4, { root: 0, quality: 10 }) === '3' && degreeLabel(11, { root: 0, quality: 10 }) === '7' && degreeLabel(2, { root: 0, quality: 15 }) === '9', 'grados')
+      check(chordMask(0, 10) === 2193 && chordMask(11, 9) === 2632, 'máscaras')
+      const art = buildArtArpeggio()
+      const plan = parsePlan(art.text)
+      check(plan.chords.length === 4 && plan.chords[0].label === 'Cmaj7' && plan.chords[1].label === 'B7', 'parseo C')
+      const c0 = plan.chords[0], c1 = plan.chords[1]
+      const vC = chordVoicing(c0, plan.notes, { start: c0.start, end: c0.end })
+      const vB = chordVoicing(c1, plan.notes, { start: c1.start, end: c1.end })
+      check(JSON.stringify(vC.frets) === '[0,0,0,2,3,-1]' && vC.degrees[4] === 'R' && vC.degrees[1] === '7', 'grip Cmaj7')
+      check(JSON.stringify(vB.frets) === '[2,0,2,1,2,-1]' && vB.degrees[0] === '5', 'grip B7')
+      check(chordAt(plan.chords, 2700, 250).label === 'B7' && chordAt(plan.chords, 2000, 250).label === 'Cmaj7' && chordAt(plan.chords, 2300, 250).label === 'B7' && chordAt(plan.chords, 9650, 250) === null, 'chordAt con pre-roll')
+      check(chordForNoteStart(plan.chords, 100).label === 'Cmaj7' && chordForNoteStart(plan.chords, 5000).label === 'Cmaj7', 'pertenencia')
+      const h1 = handFromVoicing(vC, plan.notes, 100), h2 = handFromVoicing(vC, plan.notes, 1800)
+      check(h1 && h2 && h1.start === 2 && h2.start === 2 && h1.end === 5, 'mano estable')
+    },
+  },
+  {
+    name: 'visual: acorde — grip completo y sin flechas en el arpegio', fn() {
+      const art = buildArtArpeggio()
+      const s = shot(art.text, 500)
+      const g = s.g
+      const neck = regionOf(0, 28, W, H - 24, W, H)
+      const head = regionOf(0, 0, W, 28, W, H)
+      const mintNeck = countMint(s.img, neck)
+      const mintHead = countMint(s.img, head)
+      const pink = countPink(s.img, regionOf(g.nutX, g.neckTop, g.rightX, g.neckBot, W, H))
+      check(mintNeck > 80, 'grip menta en el mástil (' + mintNeck + ')')
+      check(mintHead > 2, 'chip de acorde en cabecera (' + mintHead + ')')
+      check(pink === 0, 'sin conectores rosas dentro del acorde (' + pink + ')')
+    },
+  },
+  {
+    name: 'visual: acorde — un salto de cuerda con acorde no dibuja flecha', fn() {
+      const notes = [note(0, 400, 0, 3, 0, { midi: 67 }), note(400, 800, 4, 2, 0, { midi: 47 })]
+      const plainTxt = planFrom(notes, [[0, 800]])
+      const chordTxt = planFrom(notes, [[0, 800]], [{ start: 0, end: 800, root: 7, quality: 0, bass: 7, conf: 96 }])
+      const a = shot(plainTxt, 250), b = shot(chordTxt, 250)
+      const g = a.g
+      const reg = regionOf(g.xFret(2) - 12, g.yString(0) + 14, g.xFret(3) + 20, g.yString(4) - 4, W, H)
+      const pinkNo = countPink(a.img, reg), pinkYes = countPink(b.img, reg)
+      check(pinkNo > 3, 'melodía sin acorde conserva conector rosa (' + pinkNo + ')')
+      check(pinkYes === 0, 'acorde detectado suprime el conector rosa (' + pinkYes + ')')
+      check(countMint(a.img, regionOf(0, 0, W, H - 24, W, H)) === 0, 'sin chip ni overlay si no hay acorde')
+      check(countMint(b.img, regionOf(0, 28, W, H - 24, W, H)) > 20, 'grip menta presente con acorde')
+    },
+  },
+  {
+    name: 'visual: acorde — tonos predichos completan un arpegio parcial', fn() {
+      const notes = [note(0, 600, 4, 3, 0, { midi: 48 }), note(150, 600, 3, 2, 0, { midi: 52 })]
+      const txt = planFrom(notes, [[0, 1000]], [{ start: 0, end: 1000, root: 0, quality: 10, bass: 0, conf: 95 }])
+      const s = shot(txt, 300)
+      const plan = parsePlan(txt)
+      const c = plan.chords[0]
+      const v = chordVoicing(c, plan.notes, { start: c.start, end: c.end })
+      check(v.frets[0] === 0 && v.frets[1] === 0 && v.frets[2] === 0 && v.frets[4] === 3, 'grip esperado ' + JSON.stringify(v.frets))
+      for (const idx of [0, 1, 2]) {
+        const x = s.g.xFret(v.frets[idx]), y = s.g.yString(idx)
+        const cnt = countMint(s.img, regionOf(x - 8, y - 8, x + 8, y + 8, W, H))
+        check(cnt > 6, 'marcador predicho en cuerda ' + idx + ' (' + cnt + ')')
+      }
+    },
+  },
+  {
+    name: 'visual: acorde — Perfil Pro oculta grip pero no el nombre; Ocultar restaura arcos', fn() {
+      const art = buildArtArpeggio()
+      const pro = shot(art.text, 500, { profile: 'pro' })
+      const apr = shot(art.text, 500, { profile: 'aprender' })
+      const off = shot(art.text, 500, { profile: 'aprender', chords: 'off' })
+      const panel = (s) => regionOf(0, 28, W, H - 24, W, H)
+      const board = (s) => regionOf(35, s.g.neckTop, s.g.rightX, s.g.neckBot, W, H)
+      const head = regionOf(0, 0, W, 28, W, H)
+      check(countMint(pro.img, panel(pro)) === 0, 'Pro sin grip')
+      check(countMint(pro.img, head) > 2, 'Pro conserva el chip de nombre')
+      check(countMint(off.img, panel(off)) === 0 && countMint(off.img, head) === 0, 'Ocultar quita todo')
+      check(countPink(apr.img, board(apr)) === 0, 'Mostrar: sin conectores rosas (' + countPink(apr.img, board(apr)) + ')')
+      const pinkOff = countPink(off.img, board(off))
+      check(pinkOff > 3, 'Ocultar restaura los conectores melódicos (' + pinkOff + ')')
+    },
+  },
+  {
+    name: 'visual: acorde — el segundo compás muestra B7 (cambio de acorde)', fn() {
+      const art = buildArtArpeggio()
+      const s = shot(art.text, 2700)
+      const g = s.g
+      const neck = regionOf(0, 28, W, H - 24, W, H)
+      check(countMint(s.img, neck) > 60, 'grip de B7 presente')
+      check(countMint(s.img, regionOf(0, 0, W, 28, W, H)) > 2, 'chip de B7 presente')
+      check(countPink(s.img, regionOf(g.nutX, g.neckTop, g.rightX, g.neckBot, W, H)) === 0, 'sin conectores rosas en B7')
+    },
+  },
+  {
+    name: 'visual: melodía sin acorde — cero overlay y arcos intactos', fn() {
+      const cs = caseById('chord-none')
+      const b = cs.build()
+      const s = shot(b.text, cs.preview)
+      const g = s.g
+      check(countMint(s.img, regionOf(0, 0, W, H - 24, W, H)) === 0, 'sin overlay de acorde')
+      check(countPink(s.img, regionOf(g.nutX, g.neckTop, g.rightX, g.neckBot, W, H)) > 0, 'conector melódico presente')
+    },
+  },  {
     name: 'visual: todos los casos × perfiles × guías renderizan sin excepción', fn() {
       for (const cs of CASES) {
         const b = cs.build()

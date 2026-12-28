@@ -45,7 +45,7 @@ test('parsePlan: cabecera, notas ordenadas, flags, técnicas y compases P', () =
   assert.equal(m.hammer, true); assert.equal(m.bend, 0); assert.equal(m.tap, true)
   assert.equal(m.harmonic, true); assert.equal(m.palmMute, true); assert.equal(m.dead, false)
   assert.deepEqual(parsePlan('').notes, [])
-  assert.deepEqual(parsePlan(null), { track: 0, notes: [], measures: [] })
+  assert.deepEqual(parsePlan(null), { track: 0, notes: [], measures: [], chords: [] })
 })
 
 test('buildLinks: cadenas por cuerda independientes del orden de lectura y saltos de cuerda', () => {
@@ -145,10 +145,10 @@ test('ghostTier y makeWindows: anticipación en tiempo real escalada por velocid
 })
 
 test('normalizeSettings: valores por defecto, límites y calibración', () => {
-  assert.deepEqual(normalizeSettings(undefined), { profile: 'aprender', mode: 'ver', guidance: 'full', track: 'duck', autoStep: 0, calibMs: 0 })
+  assert.deepEqual(normalizeSettings(undefined), { profile: 'aprender', mode: 'ver', guidance: 'full', track: 'duck', autoStep: 0, calibMs: 0, chords: 'on' })
   assert.equal(normalizeSettings({ profile: 'x', mode: 'y', guidance: 'z', track: 'w' }).profile, 'aprender')
   const s = normalizeSettings({ profile: 'pro', mode: 'tocar', guidance: 'media', track: 'mute', autoStep: 5, calibMs: 999 })
-  assert.deepEqual(s, { profile: 'pro', mode: 'tocar', guidance: 'media', track: 'mute', autoStep: 5, calibMs: 150 })
+  assert.deepEqual(s, { profile: 'pro', mode: 'tocar', guidance: 'media', track: 'mute', autoStep: 5, calibMs: 150, chords: 'on' })
   assert.equal(normalizeSettings({ calibMs: -999 }).calibMs, -150)
   assert.equal(normalizeSettings({ calibMs: 7 }).calibMs, 5)
   assert.equal(normalizeSettings({ calibMs: 'x' }).calibMs, 0)

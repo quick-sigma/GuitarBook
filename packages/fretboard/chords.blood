@@ -1,0 +1,268 @@
+/// Predicción armónica del mástil (dominio puro, sin UI): infiere acordes a partir de las
+/// notas reales de una pista aunque la tablatura no los tenga cifrados (arpegios, sweeps,
+/// acordes en bloque, notas con let ring). Trabaja por compás desplegado: si el compás tiene
+/// un solo acorde lo emite completo; si las dos mitades difieren con evidencia suficiente,
+/// lo divide en dos segmentos. Si no hay evidencia suficiente NO emite nada (no inventa N.C.).
+///
+/// Calidades (códigos estables compartidos con web/fretboard-model.js):
+///   0 maj · 1 min · 2 5 · 3 sus2 · 4 sus4 · 5 dim · 6 aug · 7 6 · 8 m6 · 9 7 · 10 maj7
+///   11 m7 · 12 m7b5 · 13 dim7 · 14 mMaj7 · 15 add9 · 16 madd9 · 17 9 · 18 m9 · 19 maj9
+///   20 7sus4 · 21 13
+namespace guitarbook.fretboard
+
+pub const CHORD_QUALITY_COUNT: u64 = 22u64
+
+@derive(Copy, Eq, Show)
+pub struct ChordSegment {
+    pub start_ms: u64 = 0u64
+    pub end_ms: u64 = 0u64
+    /// Fundamental (clase de altura 0..11; 0 = C, 1 = C#, …, 11 = B).
+    pub root: u8 = 0u8
+    pub quality: u8 = 0u8
+    /// Bajo real (clase de altura de la nota más grave del compás).
+    pub bass: u8 = 0u8
+    /// Confianza 0..100.
+    pub confidence: u8 = 0u8
+    /// 0 = predicho (reservado 1 = cifrado explícito de la tablatura).
+    pub source: u8 = 0u8
+    /// Máscara de 12 bits con las clases de altura del acorde (raíz ya rotada).
+    pub tones_mask: u32 = 0u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct ChordEval {
+    pub valid: bool = false
+    pub root: u8 = 0u8
+    pub quality: u8 = 0u8
+    pub bass: u8 = 0u8
+    pub confidence: u8 = 0u8
+    pub score_milli: u32 = 0u32
+    pub coverage_pct: u8 = 0u8
+    pub distinct: u8 = 0u8
+    pub tones_mask: u32 = 0u32
+}
+
+/// Máscara de intervalos (semitonos desde la raíz) de cada calidad.
+pub fn quality_mask(q: u8) -> u32 {
+    let masks: [u32; 22] = [
+        145u32, 137u32, 129u32, 133u32, 161u32, 73u32, 273u32, 657u32, 649u32, 1169u32, 2193u32,
+        1161u32, 1097u32, 585u32, 2185u32, 149u32, 141u32, 1173u32, 1165u32, 2197u32, 1185u32, 1681u32,
+    ]
+    if q.to_u64() < CHORD_QUALITY_COUNT { masks[q.to_u64()] } else { 0u32 }
+}
+
+/// Número de tonos de una calidad (popcount de su máscara base).
+pub fn quality_tone_count(q: u8) -> u64 {
+    let m = quality_mask(q)
+    let n: u64 = 0u64
+    let pc = 0u64
+    while pc < 12u64 {
+        if (m & (1u64 << pc).to_u32()) != 0u32 { n += 1u64 }
+        pc += 1u64
+    }
+    n
+}
+
+/// Rota una máscara de intervalos por `root` (0..11) para obtener clases de altura absolutas.
+pub fn rotate_mask(mask: u32, root: u8) -> u32 {
+    let out: u32 = 0u32
+    let pc = 0u64
+    while pc < 12u64 {
+        if (mask & (1u64 << pc).to_u32()) != 0u32 {
+            let target = (pc + root.to_u64()) % 12u64
+            out = out | (1u64 << target).to_u32()
+        }
+        pc += 1u64
+    }
+    out
+}
+
+priv fn popcount12(mask: u32) -> u8 {
+    let n: u64 = 0u64
+    let pc = 0u64
+    while pc < 12u64 {
+        if (mask & (1u64 << pc).to_u32()) != 0u32 { n += 1u64 }
+        pc += 1u64
+    }
+    n.to_u8()
+}
+
+/// Evalúa un intervalo [t0, t1) ms con las notas cuyo ataque cae dentro.
+/// Pesos: duración del ataque acotada a [80, 1600] ms; let ring ×1.25; acento ×1.08.
+/// Puntuación = 1.7·cobertura − 0.7 − 0.035·(tonos−3) − 0.10·(tonos ausentes/tonos) + bonus de bajo.
+/// Aceptación: ≥3 clases de altura, cobertura ≥ 62 %, puntuación ≥ 0.58 y ≤ 34 % de tonos ausentes
+/// (evita que un cromatismo se cuele como add9/m9). Sin eso, no se emite acorde.
+/// Díadas: sólo se aceptan como power chord (5.ª justa: raíz + 7 semitonos).
+priv fn eval_span(evs: [FretEvent], t0: u64, t1: u64) -> ChordEval {
+    let res = ChordEval {}
+    let w: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let present: u32 = 0u32
+    let total: f64 = 0.0
+    let bass_midi: u64 = 999u64
+    let bass_pc: u64 = 0u64
+    let count: u64 = 0u64
+    for ev in evs {
+        if ev.start_ms >= t0 && ev.start_ms < t1 {
+            let d = (ev.end_ms - ev.start_ms).to_f64()
+            let base: f64 = if d < 80.0 { 80.0 } else if d > 1600.0 { 1600.0 } else { d }
+            let wr: f64 = if ev.mods.let_ring { base * 1.25 } else { base }
+            let wt: f64 = if ev.mods.accent { wr * 1.08 } else { wr }
+            let pc = ev.midi.to_u64() % 12u64
+            w[pc] = w[pc] + wt
+            total = total + wt
+            present = present | (1u64 << pc).to_u32()
+            if ev.midi.to_u64() < bass_midi {
+                bass_midi = ev.midi.to_u64()
+                bass_pc = pc
+            }
+            count += 1u64
+        }
+    }
+    if count == 0u64 || total <= 0.0 { return res }
+    let distinct = popcount12(present)
+    if distinct < 2u8 { return res }
+
+    // Díada: sólo 5.ª justa (power chord) → calidad 2. Cualquier otra díada es ambigua: no se emite.
+    if distinct == 2u8 {
+        let r = 0u64
+        let found = false
+        let root: u64 = 0u64
+        while r < 12u64 {
+            let a = (1u64 << r).to_u32()
+            let b = (1u64 << ((r + 7u64) % 12u64)).to_u32()
+            if present == (a | b) { found = true; root = r; break }
+            r += 1u64
+        }
+        if !found { return res }
+        let tmask = rotate_mask(quality_mask(2u8), root.to_u8())
+        let conf: u64 = if bass_pc == root { 84u64 } else { 78u64 }
+        return ChordEval {
+            valid: true, root: root.to_u8(), quality: 2u8, bass: bass_pc.to_u8(), confidence: conf.to_u8(),
+            score_milli: 1040u32, coverage_pct: 100u8, distinct: 2u8, tones_mask: tmask,
+        }
+    }
+
+    // Tríadas y superiores: plantillas raíz × calidad.
+    let best_score: f64 = -10.0
+    let best_root: u64 = 0u64
+    let best_q: u64 = 0u64
+    let best_cov: f64 = 0.0
+    let best_mask: u32 = 0u32
+    let best_missing: f64 = 0.0
+    let root = 0u64
+    while root < 12u64 {
+        let q = 0u64
+        while q < CHORD_QUALITY_COUNT {
+            let base = quality_mask(q.to_u8())
+            let tones = popcount12(base).to_f64()
+            let in_w: f64 = 0.0
+            let present_tones: f64 = 0.0
+            let pc = 0u64
+            while pc < 12u64 {
+                if (base & (1u64 << pc).to_u32()) != 0u32 {
+                    let tp = (pc + root) % 12u64
+                    in_w = in_w + w[tp]
+                    if (present & (1u64 << tp).to_u32()) != 0u32 { present_tones = present_tones + 1.0 }
+                }
+                pc += 1u64
+            }
+            let cov = in_w / total
+            let missing = (tones - present_tones) / tones
+            let complexity: f64 = if tones > 3.0 { (tones - 3.0) * 0.035 } else { 0.0 }
+            let tmask = rotate_mask(base, root.to_u8())
+            let bass_bonus: f64 = if bass_pc == root { 0.05 } else if (tmask & (1u64 << bass_pc).to_u32()) != 0u32 { 0.015 } else { 0.0 }
+            let score: f64 = 1.7 * cov - 0.7 - complexity - 0.10 * missing + bass_bonus
+            if score > best_score + 0.0001 {
+                best_score = score
+                best_root = root
+                best_q = q
+                best_cov = cov
+                best_mask = tmask
+                best_missing = missing
+            }
+            q += 1u64
+        }
+        root += 1u64
+    }
+    if best_cov < 0.62 || best_score < 0.58 || best_missing > 0.34 { return res }
+    let cval: f64 = (best_score + 0.15) * 100.0 / 1.2
+    let conf_u: u64 = if cval < 0.0 { 0u64 } else if cval > 99.0 { 99u64 } else { (cval + 0.5).to_u64() }
+    let cov_u: u64 = if best_cov > 1.0 { 100u64 } else { (best_cov * 100.0 + 0.5).to_u64() }
+    let sc_u: u64 = if best_score < 0.0 { 0u64 } else { (best_score * 1000.0 + 0.5).to_u64() }
+    ChordEval {
+        valid: true, root: best_root.to_u8(), quality: best_q.to_u8(), bass: bass_pc.to_u8(),
+        confidence: conf_u.to_u8(), score_milli: sc_u.to_u32(), coverage_pct: cov_u.to_u8(),
+        distinct: distinct, tones_mask: best_mask,
+    }
+}
+
+/// Añade un segmento fusionando con el anterior si es el mismo acorde y es contiguo
+/// (los compases/patrones repetidos quedan como un solo segmento; confianza ponderada por duración).
+priv fn push_seg(mut out: Vec<ChordSegment>, start: u64, end: u64, ev: ChordEval) {
+    if !ev.valid || end <= start { return }
+    if out.len() > 0u64 {
+        let last_i = out.len() - 1u64
+        let last = out[last_i]
+        if last.root == ev.root && last.quality == ev.quality && last.bass == ev.bass && last.end_ms + 5u64 >= start && start >= last.start_ms {
+            let d_old = (last.end_ms - last.start_ms).to_f64()
+            let d_new = (end - start).to_f64()
+            let mix = (last.confidence.to_f64() * d_old + ev.confidence.to_f64() * d_new) / (d_old + d_new)
+            out[last_i] = ChordSegment {
+                start_ms: last.start_ms, end_ms: end, root: last.root, quality: last.quality, bass: last.bass,
+                confidence: (mix + 0.5).to_u64().to_u8(), source: 0u8, tones_mask: last.tones_mask,
+            }
+            return
+        }
+    }
+    out.push(ChordSegment {
+        start_ms: start, end_ms: end, root: ev.root, quality: ev.quality, bass: ev.bass,
+        confidence: ev.confidence, source: 0u8, tones_mask: ev.tones_mask,
+    })
+}
+
+/// Segmentos de acorde predichos para una pista, alineados a los compases desplegados.
+/// `measures` debe venir en orden de reproducción (como `measure_spans`).
+pub fn detect_chords(events: [FretEvent], measures: [FretMeasure]) -> Vec<ChordSegment> {
+    let out: Vec<ChordSegment> = []
+    let ei = 0u64
+    for m in measures {
+        let ms = m.start_ms
+        let me = m.end_ms
+        if me > ms {
+            while ei < events.len() && events[ei].start_ms < ms { ei += 1u64 }
+            let evs: Vec<FretEvent> = []
+            while ei < events.len() && events[ei].start_ms < me {
+                evs.push(events[ei])
+                ei += 1u64
+            }
+            if evs.len() > 0u64 {
+                let mid = ms + (me - ms) / 2u64
+                let whole = eval_span(evs.view_of(), ms, me)
+                let left = eval_span(evs.view_of(), ms, mid)
+                let right = eval_span(evs.view_of(), mid, me)
+                let differs = left.valid && right.valid && (left.root != right.root || left.quality != right.quality || left.bass != right.bass)
+                let same_as_whole_l = whole.valid && left.valid && whole.root == left.root && whole.quality == left.quality && whole.bass == left.bass
+                let same_as_whole_r = whole.valid && right.valid && whole.root == right.root && whole.quality == right.quality && whole.bass == right.bass
+                if differs {
+                    push_seg(mut out, ms, mid, left)
+                    push_seg(mut out, mid, me, right)
+                } else if left.valid && right.valid {
+                    if whole.valid { push_seg(mut out, ms, me, whole) }
+                    else {
+                        push_seg(mut out, ms, mid, left)
+                        push_seg(mut out, mid, me, right)
+                    }
+                } else if left.valid && !right.valid {
+                    if same_as_whole_l { push_seg(mut out, ms, me, whole) }
+                    else { push_seg(mut out, ms, mid, left) }
+                } else if right.valid && !left.valid {
+                    if same_as_whole_r { push_seg(mut out, ms, me, whole) }
+                    else { push_seg(mut out, mid, me, right) }
+                } else if whole.valid {
+                    push_seg(mut out, ms, me, whole)
+                }
+            }
+        }
+    }
+    move out
+}

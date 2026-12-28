@@ -24,6 +24,36 @@ export const C_TAP = '#ff8fe0'
 export const C_CROSS = '#ff7ad9'
 export const C_SLIDE = '#ffd166'
 export const C_HAND = '#7ef0ff'
+export const C_CHORD = '#7dffc4'
+export const NOTE_PCS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+// Códigos de calidad estables con packages/fretboard/chords.blood (0..21).
+export const CHORD_QUALITIES = [
+  { suffix: '', intervals: [0, 4, 7] },          // 0 maj
+  { suffix: 'm', intervals: [0, 3, 7] },         // 1 min
+  { suffix: '5', intervals: [0, 7] },            // 2 power
+  { suffix: 'sus2', intervals: [0, 2, 7] },      // 3
+  { suffix: 'sus4', intervals: [0, 5, 7] },      // 4
+  { suffix: 'dim', intervals: [0, 3, 6] },       // 5
+  { suffix: 'aug', intervals: [0, 4, 8] },       // 6
+  { suffix: '6', intervals: [0, 4, 7, 9] },      // 7
+  { suffix: 'm6', intervals: [0, 3, 7, 9] },     // 8
+  { suffix: '7', intervals: [0, 4, 7, 10] },     // 9
+  { suffix: 'maj7', intervals: [0, 4, 7, 11] },  // 10
+  { suffix: 'm7', intervals: [0, 3, 7, 10] },    // 11
+  { suffix: 'm7b5', intervals: [0, 3, 6, 10] },  // 12
+  { suffix: 'dim7', intervals: [0, 3, 6, 9] },   // 13
+  { suffix: 'mMaj7', intervals: [0, 3, 7, 11] }, // 14
+  { suffix: 'add9', intervals: [0, 2, 4, 7] },   // 15
+  { suffix: 'madd9', intervals: [0, 2, 3, 7] },  // 16
+  { suffix: '9', intervals: [0, 2, 4, 7, 10] },  // 17
+  { suffix: 'm9', intervals: [0, 2, 3, 7, 10] }, // 18
+  { suffix: 'maj9', intervals: [0, 2, 4, 7, 11] }, // 19
+  { suffix: '7sus4', intervals: [0, 5, 7, 10] }, // 20
+  { suffix: '13', intervals: [0, 4, 7, 9, 10] }, // 21
+]
+export const CHORD_MODES = { on: 'Mostrar', off: 'Ocultar' }
+export const TUNING_MIDI = [64, 59, 55, 50, 45, 40]
+const DEGREE_NAMES = { 0: 'R', 1: '♭2', 2: '2', 3: '♭3', 4: '3', 5: '4', 6: '♭5', 7: '5', 8: '♯5', 9: '6', 10: '♭7', 11: '7' }
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 export const BPM_MIN = 30
 export const BPM_MAX = 300
@@ -36,21 +66,24 @@ export const PROFILES = {
   aprender: {
     id: 'aprender', label: 'Aprender', lead: 1.9, mid: 1.0, near: 0.46,
     hand: 'full', legend: true, hint: 'full', far: true, ghostBadges: true, activeBadges: true,
+    chordGrip: true, chordDegrees: true, chordName: true,
   },
   estudiar: {
     id: 'estudiar', label: 'Estudiar', lead: 1.4, mid: 0.75, near: 0.4,
     hand: 'subtle', legend: true, hint: 'compact', far: true, ghostBadges: true, activeBadges: true,
+    chordGrip: true, chordDegrees: false, chordName: true,
   },
   pro: {
     id: 'pro', label: 'Pro', lead: 1.1, mid: 0.6, near: 0.34,
     hand: 'none', legend: false, hint: 'minimal', far: false, ghostBadges: false, activeBadges: true,
+    chordGrip: false, chordDegrees: false, chordName: true,
   },
 }
 export const MODES = { ver: 'Ver', escuchar: 'Escuchar', tocar: 'Tocar' }
 export const GUIDANCE = { full: 'Completas', media: 'Medias', minima: 'Mínimas', audio: 'Solo audio' }
 export const TRACK_MODES = { full: 'Suena', duck: 'Atenuada', mute: 'Silencio' }
 export const TRACK_DUCK_FACTORS = { full: 1, duck: 0.22, mute: 0 }
-export const DEFAULT_SETTINGS = { profile: 'aprender', mode: 'ver', guidance: 'full', track: 'duck', autoStep: 0, calibMs: 0 }
+export const DEFAULT_SETTINGS = { profile: 'aprender', mode: 'ver', guidance: 'full', track: 'duck', autoStep: 0, calibMs: 0, chords: 'on' }
 export const SETTINGS_KEY = 'gb:fretboard'
 
 // ————————————————————————————— utilidades —————————————————————————————
@@ -105,11 +138,13 @@ export function fmtTime(ms) {
 //   H <pista> <nEventos>
 //   N <iniMs> <finMs> <cuerda> <traste> <midi> <flags> <bendCents> <bendRel> <slide> <trem> <trillFret> <bpm>
 //   P <iniMs> <finMs>   (compás desplegado)
+// Línea C: C <iniMs> <finMs> <root> <quality> <bass> <confianza> <source> <tonesMask>
 export function parsePlan(text) {
   const notes = []
   const measures = []
+  const chords = []
   let track = 0
-  if (!text) return { track, notes, measures }
+  if (!text) return { track, notes, measures, chords }
   for (const line of String(text).split('\n')) {
     const p = line.split(' ')
     if (p[0] === 'H' && p.length >= 3) {
@@ -133,6 +168,20 @@ export function parsePlan(text) {
     } else if (p[0] === 'P' && p.length >= 3) {
       const a = Number(p[1]) || 0, b = Number(p[2]) || 0
       if (b > a) measures.push({ start: a, end: b })
+    } else if (p[0] === 'C' && p.length >= 9) {
+      const a = Number(p[1]) || 0, b = Number(p[2]) || 0
+      const quality = clamp(Number(p[4]) || 0, 0, CHORD_QUALITIES.length - 1)
+      if (b > a) {
+        chords.push({
+          start: a, end: b,
+          root: ((Math.round(Number(p[3]) || 0) % 12) + 12) % 12,
+          quality,
+          bass: ((Math.round(Number(p[5]) || 0) % 12) + 12) % 12,
+          conf: clamp(Math.round(Number(p[6]) || 0), 0, 100),
+          source: Number(p[7]) || 0,
+          mask: (Number(p[8]) || 0) & 0xfff,
+        })
+      }
     }
   }
   notes.sort((a, b) => a.start - b.start || a.s - b.s || a.f - b.f)
@@ -156,7 +205,12 @@ export function parsePlan(text) {
     n.dead = (n.flags & F_DEAD) !== 0
     n.trill = (n.flags & F_TRILL) !== 0
   }
-  return { track, notes, measures }
+  chords.sort((a, b) => a.start - b.start || a.end - b.end)
+  for (const c of chords) {
+    if (!c.mask) c.mask = chordMask(c.root, c.quality)
+    c.label = chordLabel(c)
+  }
+  return { track, notes, measures, chords }
 }
 
 // Enlaces: cadena por cuerda (nextSame/prevSame, orden real de esa cuerda) y salto de cuerda
@@ -305,6 +359,7 @@ export function normalizeSettings(raw) {
     track: pick(r.track, TRACK_MODES, DEFAULT_SETTINGS.track),
     autoStep,
     calibMs: calib,
+    chords: pick(r.chords, CHORD_MODES, DEFAULT_SETTINGS.chords),
   }
 }
 
@@ -317,6 +372,7 @@ export function visualPolicy(settings) {
     lead: base.lead, mid: base.mid, near: base.near,
     hand: base.hand, legend: base.legend, hint: base.hint, far: base.far,
     midOn: true, ghosts: true, links: true, ghostBadges: base.ghostBadges, activeBadges: base.activeBadges,
+    chordName: base.chordName, chordGrip: base.chordGrip, chordDegrees: base.chordDegrees,
   }
   if (s.mode === 'escuchar') {
     // Modelo auditivo: menos anticipación, sin nivel lejano, pocas etiquetas.
@@ -330,14 +386,18 @@ export function visualPolicy(settings) {
     if (p.hand === 'full') p.hand = 'subtle'
     p.far = false
     p.ghostBadges = false
+    p.chordDegrees = false
     if (p.hint === 'full') p.hint = 'compact'
   } else if (s.guidance === 'minima') {
     p.hand = 'none'; p.far = false; p.midOn = false; p.ghostBadges = false; p.legend = false; p.hint = 'minimal'
+    p.chordGrip = false; p.chordDegrees = false
     p.near = Math.min(p.near, base.near * 0.85)
   } else if (s.guidance === 'audio') {
     p.hand = 'none'; p.far = false; p.midOn = false; p.ghosts = false; p.links = false
     p.ghostBadges = false; p.activeBadges = false; p.legend = false; p.hint = 'none'
+    p.chordName = false; p.chordGrip = false; p.chordDegrees = false
   }
+  if (s.chords === 'off') { p.chordName = false; p.chordGrip = false; p.chordDegrees = false }
   if (p.near > p.mid) p.near = p.mid * 0.7
   if (p.mid > p.lead) p.mid = p.lead * 0.65
   return p
@@ -411,4 +471,188 @@ export function sceneActive(notes, pos, win, percussion) {
     if (n.end >= pos - win.trail) return true
   }
   return false
+}
+
+// ————————————————————————————— acordes (predicción) —————————————————————————————
+
+// Máscara de 12 bits con las clases de altura del acorde (raíz rotada).
+export function chordMask(root, quality) {
+  const q = CHORD_QUALITIES[clamp(Math.round(quality), 0, CHORD_QUALITIES.length - 1)]
+  let m = 0
+  for (const iv of q.intervals) m |= 1 << (((root + iv) % 12 + 12) % 12)
+  return m
+}
+
+export function chordLabel(chord) {
+  if (!chord) return ''
+  const q = CHORD_QUALITIES[clamp(Math.round(chord.quality) || 0, 0, CHORD_QUALITIES.length - 1)]
+  const root = ((Math.round(chord.root) % 12) + 12) % 12
+  const bass = ((Math.round(chord.bass) % 12) + 12) % 12
+  return NOTE_PCS[root] + q.suffix + (bass !== root ? '/' + NOTE_PCS[bass] : '')
+}
+
+// Grado de una clase de altura dentro del acorde (R, ♭3, 3, 5, ♭7, 9, 13…).
+export function degreeLabel(pc, chord) {
+  const q = clamp(Math.round(chord.quality) || 0, 0, CHORD_QUALITIES.length - 1)
+  const iv = (((pc - chord.root) % 12) + 12) % 12
+  if ((q === 15 || q === 16 || q === 17 || q === 18 || q === 19) && iv === 2) return '9'
+  if (q === 21 && iv === 9) return '13'
+  return DEGREE_NAMES[iv] || String(iv)
+}
+
+// Acorde activo en `pos` (con pre-roll opcional en ms para mostrarlo antes de su ataque).
+export function chordAt(chords, pos, preMs) {
+  if (!chords || !chords.length) return null
+  const pre = preMs || 0
+  let found = null
+  for (let i = 0; i < chords.length; i++) {
+    const c = chords[i]
+    if (c.start - pre > pos) break
+    if (pos < c.end) found = c
+  }
+  return found
+}
+
+// ¿El ataque en `startMs` cae dentro de un segmento de acorde detectado?
+export function chordForNoteStart(chords, startMs) {
+  if (!chords || !chords.length) return null
+  for (let i = 0; i < chords.length; i++) {
+    const c = chords[i]
+    if (startMs < c.start - 1) break
+    if (startMs >= c.start - 1 && startMs < c.end) return c
+  }
+  return null
+}
+
+const VOICING_CACHE = new Map()
+const VOICING_CACHE_MAX = 512
+
+// Genera el grip completo (6 cuerdas) de un acorde a partir de su máscara y de las posiciones
+// realmente tocadas en el segmento. Devuelve { frets: [s0..s5] (-1 = cuerda muda), degrees, cost }.
+// Coste: tonos ausentes y bajo incorrecto son penalizaciones fuertes; se prefiere el menor
+// estiramiento (span ≤ 4), las posiciones ya tocadas y no mutear cuerdas interiores.
+export function chordVoicing(chord, notes, opts) {
+  if (!chord) return null
+  const q = clamp(Math.round(chord.quality) || 0, 0, CHORD_QUALITIES.length - 1)
+  const root = ((Math.round(chord.root) % 12) + 12) % 12
+  const bass = ((Math.round(chord.bass) % 12) + 12) % 12
+  const mask = chord.mask || chordMask(root, q)
+  const o = opts || {}
+  const list = notes || []
+  const segStart = typeof o.start === 'number' ? o.start : chord.start
+  const segEnd = typeof o.end === 'number' ? o.end : chord.end
+  const segNotes = list.filter(n => n.start >= segStart - 1 && n.start < segEnd)
+  const played = [-1, -1, -1, -1, -1, -1]
+  let minF = 99, maxF = -1
+  for (const n of segNotes) {
+    if (n.s < 0 || n.s > 5) continue
+    if (played[n.s] < 0) played[n.s] = n.f
+    if (n.f > 0) { if (n.f < minF) minF = n.f; if (n.f > maxF) maxF = n.f }
+  }
+  let winLo, winHi
+  if (maxF < 0) { winLo = 1; winHi = 4 } else { winLo = Math.max(1, minF - 1); winHi = Math.min(24, maxF + 3) }
+  const key = root + ':' + q + ':' + bass + ':' + played.join(',') + ':' + winLo + '-' + winHi
+  const cached = VOICING_CACHE.get(key)
+  if (cached !== undefined) return cached
+
+  const cand = []
+  for (let sIdx = 0; sIdx < 6; sIdx++) {
+    const fs = [-1]
+    const basePc = TUNING_MIDI[sIdx] % 12
+    if ((mask & (1 << basePc)) !== 0) fs.push(0)
+    const add = (f) => {
+      if (f < 0 || f > 24 || fs.indexOf(f) >= 0) return
+      if ((mask & (1 << ((TUNING_MIDI[sIdx] + f) % 12))) !== 0) fs.push(f)
+    }
+    if (played[sIdx] >= 0) add(played[sIdx])
+    for (let f = winLo; f <= winHi; f++) add(f)
+    cand.push(fs)
+  }
+  const pick = [-1, -1, -1, -1, -1, -1]
+  let best = null, bestCost = 1e18
+  const isPower = q === 2
+  function evalLeaf() {
+    let lowestS = -1, lowestPc = -1
+    let nonMuted = 0, toneMask = 0
+    let fMin = 99, fMax = -1
+    for (let sIdx = 5; sIdx >= 0; sIdx--) {
+      const f = pick[sIdx]
+      if (f >= 0) {
+        const pc = (TUNING_MIDI[sIdx] + f) % 12
+        if (lowestS < 0) { lowestS = sIdx; lowestPc = pc }
+        nonMuted++
+        toneMask |= 1 << pc
+        if (f > 0) { if (f < fMin) fMin = f; if (f > fMax) fMax = f }
+      }
+    }
+    if (nonMuted < 2) return
+    let missing = 0
+    for (let pc = 0; pc < 12; pc++) if ((mask & (1 << pc)) !== 0 && (toneMask & (1 << pc)) === 0) missing++
+    if (missing > 1) return // el grip debe contener el acorde completo (o casi)
+    let span = 0
+    let fretted = 0
+    if (fMax >= 0) {
+      for (let sIdx = 0; sIdx < 6; sIdx++) if (pick[sIdx] > 0) fretted++
+      if (fretted >= 1) span = fMax - fMin
+      if (span > 5) return
+    }
+    let cost = span * 2.2
+    cost += missing * 60
+    if (lowestPc !== bass) cost += 90
+    let topS = -1
+    for (let sIdx = 0; sIdx < 6; sIdx++) if (pick[sIdx] >= 0) { topS = sIdx; break } // menor índice = cuerda aguda
+    // cuerdas mudas: interiores caras, exteriores baratas
+    for (let sIdx = 0; sIdx < 6; sIdx++) {
+      if (pick[sIdx] >= 0) continue
+      if (topS >= 0 && lowestS >= 0 && sIdx > topS && sIdx < lowestS) cost += 12
+      else cost += 1.2
+    }
+    for (let sIdx = 0; sIdx < 6; sIdx++) {
+      if (played[sIdx] >= 0) {
+        if (pick[sIdx] !== played[sIdx]) cost += 4.5
+      } else if (pick[sIdx] >= 0) {
+        cost += 0.9
+      }
+      if (pick[sIdx] === 0) cost -= 0.35
+    }
+    if (!isPower && nonMuted < 4) cost += 3.0
+    if (isPower && nonMuted > 4) cost += 2.0
+    if (cost < bestCost) { bestCost = cost; best = pick.slice() }
+  }
+  function rec(sIdx) {
+    if (sIdx === 6) { evalLeaf(); return }
+    const cs = cand[sIdx]
+    for (let i = 0; i < cs.length; i++) { pick[sIdx] = cs[i]; rec(sIdx + 1) }
+  }
+  rec(0)
+  let out = null
+  if (best) {
+    const degrees = []
+    for (let sIdx = 0; sIdx < 6; sIdx++) {
+      const f = best[sIdx]
+      if (f < 0) { degrees.push(''); continue }
+      const pc = (TUNING_MIDI[sIdx] + f) % 12
+      degrees.push(degreeLabel(pc, { root, quality: q }))
+    }
+    out = { frets: best, degrees, cost: +bestCost.toFixed(2), label: chordLabel({ root, quality: q, bass }) }
+  }
+  if (VOICING_CACHE.size >= VOICING_CACHE_MAX) VOICING_CACHE.clear()
+  VOICING_CACHE.set(key, out)
+  return out
+}
+
+// Banda de mano estable a partir del grip del acorde (no salta con cada nota del arpegio).
+export function handFromVoicing(voicing, notes, pos) {
+  if (!voicing || !voicing.frets) return null
+  let lo = 99, hi = -1
+  for (const f of voicing.frets) if (f > 0) { if (f < lo) lo = f; if (f > hi) hi = f }
+  if (hi < 0) return null
+  const start = clamp(lo, 1, 21)
+  const end = Math.min(FRETS, start + 3)
+  const activeFrets = {}
+  for (const n of notes) {
+    if (n.start > pos + 0.5) break
+    if (pos >= n.start && pos < n.end && n.f > 0 && n.f >= start && n.f <= end) activeFrets[n.f] = true
+  }
+  return { start, end, activeFrets, fromChord: true }
 }

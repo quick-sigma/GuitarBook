@@ -410,7 +410,8 @@ pub fn gb_fretboard_plan(handle: u64, mut out: [u8]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let events = guitarbook.fretboard.timeline(s.model.song, s.model.plan, s.model.track)
     let spans = guitarbook.fretboard.measure_spans(s.model.plan)
-    let text = guitarbook.fretboard.to_text(s.model.track, events.view_of(), spans.view_of())
+    let chords = guitarbook.fretboard.detect_chords(events.view_of(), spans.view_of())
+    let text = guitarbook.fretboard.to_text(s.model.track, events.view_of(), spans.view_of(), chords.view_of())
     let bytes = std.bytes.of_str(text)
     let cap = out.len()
     let n = if bytes.len() < cap { bytes.len() } else { cap }
