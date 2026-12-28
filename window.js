@@ -204,7 +204,7 @@ export async function openWindow(bytes, width, height, reduced) {
       })
     },
     audioState() {
-      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle)])
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])
     },
     audioSlice(fromMs, toMs) {
       return guard(() => {
@@ -244,6 +244,9 @@ export async function openWindow(bytes, width, height, reduced) {
     audioTick(dtMs) { return guard(() => e.gb_advance(handle, dtMs)) },
     togglePlay() { return guard(() => e.gb_toggle_play(handle)) },
     setSpeed(pct) { return guard(() => e.gb_set_speed(handle, pct >>> 0)) },
+    metronomeToggle() { return guard(() => e.gb_metronome_toggle(handle)) },
+    metronomeSet(on) { return guard(() => e.gb_metronome_set(handle, on ? 1 : 0)) },
+    setBpm(bpm) { return guard(() => e.gb_set_bpm(handle, bpm >>> 0)) },
     get dead() { return dead },
     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
       const payload = encoder.encode(data)

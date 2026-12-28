@@ -23,6 +23,7 @@ const MENU = [
   {
     id: 'reproduccion', label: 'Reproducción', children: [
       { id: 'playpause', label: 'Play / Pausa', hook: (node, ctx) => ctx.get('transport').toggle() },
+      { id: 'metronomo', label: 'Metrónomo (on/off)', hook: (node, ctx) => ctx.get('metronome').toggle() },
       {
         id: 'velocidad', label: 'Velocidad', children: [
           { id: 'v50', label: '0.5×', value: 50, hook: (node, ctx) => ctx.get('transport').setSpeed(node.value) },
@@ -173,6 +174,7 @@ export function initFileOpen(ui, onLoaded) {
     }))
     .register('sound', () => ({ select: (id) => { if (window.__gbAudio) window.__gbAudio.selectBank(id) } }))
     .register('mixer', () => ({ toggle: () => toggleMixer() }))
+    .register('metronome', () => ({ toggle: () => { const u = window.__gbUi; if (u && u.metronomeToggle) u.metronomeToggle() } }))
     .register('recents', () => ({
       remember,
       items: () => {

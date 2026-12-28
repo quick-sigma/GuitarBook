@@ -19,6 +19,15 @@ let anchorSpeed = 1
 let bufStartMs = 0
 let bufEndMs = 0
 let lastScheduledStart = -1
+let clicks = []
+let clickIdx = 0
+let lastClickStart = -1
+let metroBus = null
+let metroOpen = false
+let totalClicks = 0
+let freeClickTotal = 0
+// Metrónomo libre (transporte detenido o en pausa): fase, tempo y clics pendientes.
+let freeMetro = { active: false, nextTime: 0, beat: 0, bpm: 0, speed: 0, count: 4, pending: [] }
 const LOOKAHEAD_MS = 250
 // Bits del protocolo de audio (guitarbook.core.Modifiers.to_bits)
 const F_HAMMER = 1, F_PULL = 2, F_SLIDE = 4, F_BEND = 8, F_HARMONIC = 16, F_PALM = 32, F_GHOST = 64
@@ -188,6 +197,8 @@ function ensureCtx() {
   comp.attack.value = 0.005; comp.release.value = 0.16
   analyser = ctx.createAnalyser(); analyser.fftSize = 2048
   master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination)
+  metroBus = ctx.createGain(); metroBus.gain.value = 0; metroBus.connect(master)
+  metroOpen = false
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
   const d = noiseBuf.getChannelData(0)
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
@@ -363,11 +374,18 @@ function lowerBound(posMs) {
   return lo
 }
 
+function lowerBoundClicks(posMs) {
+  let lo = 0, hi = clicks.length
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (clicks[mid].start < posMs) lo = mid + 1; else hi = mid }
+  return lo
+}
+
 const WIN_MS = 20000
 const PREFETCH_MS = 9000
 
 function parseLines(text) {
-  const out = []
+  const notes = []
+  const beats = []
   for (const line of text.split('\n')) {
     const parts = line.split(' ')
     if (parts[0] === 'T' && parts.length >= 4) {
@@ -375,7 +393,7 @@ function parseLines(text) {
       const tname = parts.length > 4 ? parts.slice(4).join(' ').trim() : ('Pista ' + (tid + 1))
       trackMeta.set(tid, { program: Number(parts[2]), percussion: parts[3] === '1', name: tname || ('Pista ' + (tid + 1)) })
     } else if (parts[0] === 'N' && parts.length >= 8) {
-      out.push({
+      notes.push({
         start: Number(parts[1]), end: Number(parts[2]), midi: Number(parts[3]),
         vel: Number(parts[4]), track: Number(parts[5]), lane: Number(parts[6]),
         perc: parts[7] === '1',
@@ -387,9 +405,12 @@ function parseLines(text) {
         trill: parts.length > 13 ? Number(parts[13]) : 0,
         bpm: parts.length > 14 ? Number(parts[14]) : 120,
       })
+    } else if (parts[0] === 'M' && parts.length >= 5) {
+      // M iniMs bpm pulso pulsosPorCompas (pulso 0 = acentuado)
+      beats.push({ start: Number(parts[1]), bpm: Number(parts[2]), beat: Number(parts[3]), beats: Number(parts[4]) })
     }
   }
-  return out
+  return { notes, beats }
 }
 
 function sliceEvents(ui, fromMs, toMs) {
@@ -401,12 +422,14 @@ function sliceEvents(ui, fromMs, toMs) {
 // Reinicia el buffer con la ventana que contiene fromMs (carga, seek, loop, cambio de velocidad).
 function reloadWindow(ui, fromMs) {
   const from = Math.max(0, fromMs - 300)
-  const evs = sliceEvents(ui, from, from + WIN_MS)
-  if (!evs) return false
-  events = evs.sort((a, b) => a.start - b.start || a.track - b.track)
+  const win = sliceEvents(ui, from, from + WIN_MS)
+  if (!win) return false
+  events = win.notes.sort((a, b) => a.start - b.start || a.track - b.track)
+  clicks = win.beats.sort((a, b) => a.start - b.start)
   bufStartMs = from
   bufEndMs = from + WIN_MS
   idx = 0
+  clickIdx = 0
   return true
 }
 
@@ -414,13 +437,18 @@ function reloadWindow(ui, fromMs) {
 // sin descartar los eventos aún no programados de la ventana actual.
 function extendWindow(ui) {
   const from = bufEndMs
-  const evs = sliceEvents(ui, from, from + WIN_MS)
-  if (!evs) return false
+  const win = sliceEvents(ui, from, from + WIN_MS)
+  if (!win) return false
   const kept = []
   for (const ev of events) if (ev.start < from) kept.push(ev)
-  for (const ev of evs) if (ev.start >= from) kept.push(ev)
+  for (const ev of win.notes) if (ev.start >= from) kept.push(ev)
   kept.sort((a, b) => a.start - b.start || a.track - b.track)
   events = kept
+  const keptClicks = []
+  for (const ck of clicks) if (ck.start < from) keptClicks.push(ck)
+  for (const ck of win.beats) if (ck.start >= from) keptClicks.push(ck)
+  keptClicks.sort((a, b) => a.start - b.start)
+  clicks = keptClicks
   bufEndMs = from + WIN_MS
   return true
 }
@@ -431,8 +459,12 @@ function pruneEvents(beforeMs) {
   const rest = []
   for (const ev of events) if (ev.start >= beforeMs) rest.push(ev)
   events = rest
+  const restClicks = []
+  for (const ck of clicks) if (ck.start >= beforeMs) restClicks.push(ck)
+  clicks = restClicks
   bufStartMs = beforeMs
   idx = lowerBound(lastScheduledStart + 0.001)
+  clickIdx = lowerBoundClicks(lastClickStart + 0.001)
 }
 
 // Precarga en segundo plano las muestras (chunks) que usan las pistas de la canción actual.
@@ -452,6 +484,8 @@ export function reloadPlan(ui) {
   trackMeta = new Map()
   try { window.dispatchEvent(new Event('gb-tracks')) } catch (e) {}
   bufStartMs = 0; bufEndMs = 0; lastScheduledStart = -1; lastPitch = new Map()
+  clicks = []; clickIdx = 0; lastClickStart = -1
+  freeMetro.active = false; freeMetro.beat = 0; freeMetro.nextTime = 0; freeMetro.pending = []
   idx = 0; lastPos = -1; prevState = 0; anchorCtx = 0; anchorSong = 0; anchorSpeed = 1
   reloadWindow(ui, 0)
   preloadBankSamples()
@@ -497,6 +531,87 @@ function scheduleMelodic(ev, when, dur, program) {
   lastPitch.set(key, ev.midi)
 }
 
+// Abre/cierra el bus del metrónomo (los clics ya programados dentro del lookahead
+// suenan o se callan al instante al activar/desactivar el metrónomo).
+function setMetroOpen(on) {
+  if (!ctx || !metroBus || on === metroOpen) return
+  metroOpen = on
+  try { metroBus.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, 0.006) } catch (e) { metroBus.gain.value = on ? 1 : 0 }
+}
+
+// Clic sintetizado: acento (pulso 1) más agudo y fuerte; normal más suave y corto.
+// Devuelve una voz con stop(at) para poder cancelar clics ya programados.
+function playClick(t0, accent) {
+  if (!ctx) return null
+  const dest = metroBus || master
+  const freq = accent ? 1660 : 1100
+  const peak = accent ? 0.62 : 0.42
+  const dur = accent ? 0.085 : 0.062
+  const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(freq, t0)
+  const g = ctx.createGain()
+  g.gain.setValueAtTime(0.0001, t0)
+  g.gain.linearRampToValueAtTime(peak, t0 + 0.002)
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+  o.connect(g); g.connect(dest); o.start(t0); o.stop(t0 + dur + 0.04)
+  const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.setValueAtTime(freq * 2.0, t0)
+  const g2 = ctx.createGain()
+  g2.gain.setValueAtTime(0.0001, t0)
+  g2.gain.linearRampToValueAtTime(peak * 0.2, t0 + 0.002)
+  g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.55)
+  o2.connect(g2); g2.connect(dest); o2.start(t0); o2.stop(t0 + dur + 0.04)
+  const ns = ctx.createBufferSource(); ns.buffer = noiseBuf
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3600
+  const ng = ctx.createGain()
+  ng.gain.setValueAtTime(peak * 0.4, t0)
+  ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.016)
+  ns.connect(hp); hp.connect(ng); ng.connect(dest); ns.start(t0); ns.stop(t0 + 0.035)
+  totalClicks++
+  const voice = {
+    stop: (at) => {
+      try {
+        g.gain.cancelScheduledValues(at); g.gain.setTargetAtTime(0.0001, at, 0.006)
+        g2.gain.cancelScheduledValues(at); g2.gain.setTargetAtTime(0.0001, at, 0.006)
+        ng.gain.cancelScheduledValues(at); ng.gain.setTargetAtTime(0.0001, at, 0.006)
+        o.stop(at + 0.03); o2.stop(at + 0.03); ns.stop(at + 0.03)
+      } catch (e) {}
+    },
+  }
+  voices.add(voice)
+  setTimeout(() => voices.delete(voice), Math.max(0, (t0 + dur - ctx.currentTime) * 1000) + 300)
+  return voice
+}
+
+// Metrónomo libre (transporte detenido o en pausa): programa clics con lookahead sobre
+// AudioContext.currentTime al BPM efectivo. Se reinicia la fase si cambia tempo, compás
+// o velocidad (en sincronía con metro_t0 de Wasm).
+function tickFreeMetronome(effBpm, speed, beatCount) {
+  const bpm = Math.max(20, Math.min(400, Math.round(effBpm || 120)))
+  const cnt = Math.max(1, Math.min(16, Math.round(beatCount || 4)))
+  const now = ctx.currentTime
+  const changed = !freeMetro.active || freeMetro.bpm !== bpm || freeMetro.count !== cnt || freeMetro.speed !== speed
+  if (changed) {
+    if (freeMetro.active) {
+      for (const v of freeMetro.pending) { if (v) v.stop(now) }
+    }
+    freeMetro.pending = []
+    freeMetro.active = true
+    freeMetro.bpm = bpm; freeMetro.count = cnt; freeMetro.speed = speed
+    freeMetro.beat = 0
+    freeMetro.nextTime = now + 0.035
+  }
+  if (freeMetro.nextTime < now - 0.2) freeMetro.nextTime = now + 0.035
+  let guard = 0
+  while (freeMetro.nextTime < now + 0.14 && guard < 8) {
+    const v = playClick(freeMetro.nextTime, freeMetro.beat === 0)
+    freeMetro.pending.push(v)
+    freeClickTotal++
+    freeMetro.beat = (freeMetro.beat + 1) % freeMetro.count
+    freeMetro.nextTime += 60 / freeMetro.bpm
+    guard++
+  }
+  if (freeMetro.pending.length > 12) freeMetro.pending = freeMetro.pending.slice(-6)
+}
+
 function tick(ui) {
   const __t0 = performance.now()
   const nowPerf = performance.now()
@@ -507,19 +622,41 @@ function tick(ui) {
   let wasmPos = 0
   let state = 0
   let speed = 1
+  let metroOn = false
+  let effBpm = 120
+  let beatCount = 4
   try {
     ui.audioTick(dt)
     const st = ui.audioState()
     wasmPos = st[0]
     state = st[1]
     speed = st[2] || 1
+    metroOn = !!st[3]
+    effBpm = st[4] || 120
+    beatCount = st[5] || 4
   } catch (e) { return }
+  setMetroOpen(metroOn)
   if (state !== 1) {
-    if (prevState === 1) silenceAll()
+    if (prevState === 1) { silenceAll(); lastPitch = new Map() }
     prevState = state
     lastPos = wasmPos
+    if (ctx && metroOn) {
+      if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
+      tickFreeMetronome(effBpm, speed, beatCount)
+    } else {
+      freeMetro.active = false
+      freeMetro.pending = []
+    }
     return
   }
+  if (freeMetro.active && ctx) {
+    // Al arrancar la canción se cancelan los clics libres ya programados para no solaparlos
+    // con la rejilla de la canción (que arranca en el pulso actual).
+    const tStop = ctx.currentTime
+    for (const v of freeMetro.pending) { if (v) v.stop(tStop) }
+  }
+  freeMetro.active = false
+  freeMetro.pending = []
   if (!ctx) return
   if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
   const nowCtx = ctx.currentTime
@@ -544,6 +681,8 @@ function tick(ui) {
   if (resetIdx) {
     lastScheduledStart = -1
     idx = lowerBound(songPos - 20)
+    lastClickStart = -1
+    clickIdx = lowerBoundClicks(songPos - 20)
   }
   // Doble buffer: mantener siempre al menos PREFETCH_MS por delante (precarga desde Wasm).
   let guard = 0
@@ -563,6 +702,16 @@ function tick(ui) {
     const meta = trackMeta.get(ev.track) || { program: 29, percussion: false }
     if (ev.perc || meta.percussion) playDrum(ev.lane, ev.vel, when, ev.track)
     else scheduleMelodic(ev, when, dur, meta.program)
+  }
+  // Metrónomo sincronizado: los clics salen de la rejilla del plan (M) y del mismo ancla
+  // que las notas. Se programan siempre; el bus decide si suenan (ON/OFF sin latencia).
+  const clickHorizon = songPos + LOOKAHEAD_MS
+  while (clickIdx < clicks.length && clicks[clickIdx].start < clickHorizon) {
+    const ck = clicks[clickIdx++]
+    if (ck.start > lastClickStart) lastClickStart = ck.start
+    if (ck.start < songPos - 60) continue
+    const when = nowCtx + Math.max(0, (ck.start - songPos) / 1000 / anchorSpeed)
+    playClick(when, ck.beat === 0)
   }
   const __dtTick = performance.now() - __t0
   tickPerf.last = __dtTick
@@ -597,6 +746,11 @@ export function initAudio(ui) {
     debug: () => ({
       bankId, loaded: !!bank, name: bank ? bank.name : null, sf3: bank ? bank.sf3 : null,
       presets: bank ? bank.presetCount : 0, decoded: bank ? bank.decoded : 0, cache: bank ? bank.cache.size : 0,
+    }),
+    metronome: () => ({
+      open: metroOpen, freeActive: freeMetro.active, bpm: freeMetro.bpm, beat: freeMetro.beat,
+      beatCount: freeMetro.count, scheduledClicks: totalClicks, freeClicks: freeClickTotal,
+      gridClicks: clicks.length, gridIdx: clickIdx, bus: metroBus ? metroBus.gain.value : 0,
     }),
   }
 }
