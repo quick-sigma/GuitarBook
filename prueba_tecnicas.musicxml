@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <work><work-title>Prueba Técnicas</work-title></work>
+  <identification><creator type="composer">GuitarBook Test</creator></identification>
+  <part-list><score-part id="P1"><part-name>Guitarra Técnica</part-name><midi-instrument id="P1"><midi-program>29</midi-program></midi-instrument></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <sound tempo="100"/>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret><hammer-on type="start"/></technical></notations></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret><hammer-on type="stop"/></technical><ornaments><wavy-line type="start"/></ornaments></notations></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret><bend><bend-alter>1.5</bend-alter><release/></bend></technical></notations></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret><slide type="legato" number="1"/></technical><ornaments><tremolo type="single">3</tremolo></ornaments></notations></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>12</fret><tap/></technical><articulations><accent/></articulations></notations></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret><harmonic/></technical><articulations><staccato/></articulations></notations></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical><ornaments><trill-mark/></ornaments></notations></note>
+      <note><rest/><duration>4</duration><type>quarter</type></note>
+    </measure>
+  </part>
+</score-partwise>

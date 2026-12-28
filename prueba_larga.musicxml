@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+<work><work-title>Tablatura Larga</work-title></work>
+<identification><creator type="composer">GuitarBook Stress</creator></identification>
+<part-list><score-part id="P1"><part-name>Guitarra Larga</part-name><midi-instrument id="P1"><midi-program>30</midi-program></midi-instrument></score-part></part-list>
+<part id="P1">
+<measure number="1">
+<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><sound tempo="120"/>
+<direction><direction-type><words>Sección 1</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations><lyric><text>L1</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="2">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations><lyric><text>L2</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="3">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations><lyric><text>L3</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="4">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations><lyric><text>L4</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="5">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations><lyric><text>L5</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="6">
+<direction><direction-type><words>Sección 2</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations><lyric><text>L6</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="7">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations><lyric><text>L7</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="8">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations><lyric><text>L8</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="9">
+<sound tempo="100"/>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations><lyric><text>L9</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="10">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations><lyric><text>L10</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="11">
+<direction><direction-type><words>Sección 3</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations><lyric><text>L11</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="12">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations><lyric><text>L12</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="13">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations><lyric><text>L13</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="14">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations><lyric><text>L14</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="15">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations><lyric><text>L15</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="16">
+<direction><direction-type><words>Sección 4</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations><lyric><text>L16</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="17">
+<sound tempo="124"/>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations><lyric><text>L17</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="18">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations><lyric><text>L18</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="19">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations><lyric><text>L19</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="20">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations><lyric><text>L20</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="21">
+<direction><direction-type><words>Sección 5</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations><lyric><text>L21</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="22">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations><lyric><text>L22</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="23">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations><lyric><text>L23</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="24">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations><lyric><text>L24</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="25">
+<sound tempo="112"/>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations><lyric><text>L25</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="26">
+<direction><direction-type><words>Sección 6</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations><lyric><text>L26</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="27">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations><lyric><text>L27</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="28">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations><lyric><text>L28</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="29">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations><lyric><text>L29</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="30">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations><lyric><text>L30</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="31">
+<direction><direction-type><words>Sección 7</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations><lyric><text>L31</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="32">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations><lyric><text>L32</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="33">
+<sound tempo="100"/>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations><lyric><text>L33</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="34">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations><lyric><text>L34</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="35">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>9</fret></technical></notations><lyric><text>L35</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="36">
+<direction><direction-type><words>Sección 8</words></direction-type></direction>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>0</fret></technical></notations><lyric><text>L36</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>6</fret></technical></notations></note>
+</measure>
+<measure number="37">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>3</fret></technical></notations><lyric><text>L37</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>5</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>7</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>9</fret></technical></notations></note>
+</measure>
+<measure number="38">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>6</fret></technical></notations><lyric><text>L38</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>8</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>10</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>0</fret></technical></notations></note>
+</measure>
+<measure number="39">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>9</fret></technical></notations><lyric><text>L39</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>11</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>1</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>3</fret></technical></notations></note>
+</measure>
+<measure number="40">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>0</fret></technical></notations><lyric><text>L40</text></lyric></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>3</string><fret>2</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>1</string><fret>4</fret></technical></notations></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><notations><technical><string>2</string><fret>6</fret></technical></notations></note>
+</measure>
+</part></score-partwise>
