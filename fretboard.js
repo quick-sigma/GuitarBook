@@ -77,7 +77,7 @@ export function initFretboard(ui) {
 
   let controlsSig = ''
   function updateControls(force) {
-    const sig = settings.profile + '|' + settings.mode + '|' + settings.guidance + '|' + settings.track + '|' + settings.autoStep + '|' + settings.calibMs + '|' +
+    const sig = settings.profile + '|' + settings.mode + '|' + settings.guidance + '|' + settings.track + '|' + settings.autoStep + '|' + settings.calibMs + '|' + settings.chords + '|' +
       (infoCache.looping ? 1 : 0) + '|' + infoCache.loopStart + '|' + infoCache.loopEnd + '|' + loopPass
     if (!force && sig === controlsSig) return
     controlsSig = sig
@@ -131,7 +131,7 @@ export function initFretboard(ui) {
     if (group === 'autoStep') settings.autoStep = AUTO_STEPS.indexOf(Number(value)) >= 0 ? Number(value) : 0
     else if (group === 'calibMs') settings.calibMs = clamp(Math.round(Number(value) / 5) * 5, -CALIB_MAX, CALIB_MAX)
     else if (Object.prototype.hasOwnProperty.call(MODES, group) || group === 'mode') settings = normalizeSettings(Object.assign({}, settings, { mode: value }))
-    else if (group === 'profile' || group === 'guidance' || group === 'track') settings = normalizeSettings(Object.assign({}, settings, { [group]: value }))
+    else if (group === 'profile' || group === 'guidance' || group === 'track' || group === 'chords') settings = normalizeSettings(Object.assign({}, settings, { [group]: value }))
     saveSettings()
     onSettingsChanged()
   }
@@ -403,7 +403,7 @@ export function initFretboard(ui) {
         const pos = previewPos !== null ? previewPos : sm.pos
         const base = previewPos !== null ? ('p|' + previewPos) : (Math.round(sm.pos * 10) / 10)
         const key = base + '|' + state + '|' + cssW + 'x' + cssH + '|' + dpr + '|' + rev + '|' + (calm ? 1 : 0) + '|' +
-          settings.profile + settings.mode + settings.guidance + settings.track + settings.calibMs + '|' + trackMeta.name + '|' + (info.looping ? 1 : 0) + info.loopStart + '-' + info.loopEnd
+          settings.profile + settings.mode + settings.guidance + settings.track + settings.calibMs + settings.chords + '|' + trackMeta.name + '|' + (info.looping ? 1 : 0) + info.loopStart + '-' + info.loopEnd
         if (key !== lastKey) {
           drawAt(pos, false, sm, nowMs, false)
           lastKey = key
@@ -444,7 +444,7 @@ export function initFretboard(ui) {
     preview: (ms) => { previewPos = (typeof ms === 'number' && isFinite(ms)) ? ms : null; lastKey = '' },
     setSetting: (group, value) => setSetting(group, value),
     state: () => ({
-      visible, frames, lastError, rev, css: [cssW, cssH], dpr, calm, notes: plan ? plan.notes.length : 0,
+      visible, frames, lastError, rev, css: [cssW, cssH], dpr, calm, notes: plan ? plan.notes.length : 0, chords: plan ? plan.chords.length : 0, chordLabels: plan ? plan.chords.map(c => c.label) : [],
       track: plan ? plan.track : -1, trackName: trackMeta.name, percussion: trackMeta.percussion, previewPos, lastKey,
       settings: Object.assign({}, settings), policy, bgKey, duck: Object.assign({}, duck),
       info: Object.assign({}, infoCache), loopPass,

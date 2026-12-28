@@ -5,9 +5,10 @@
 // capa fija (diapasón + leyenda) que se pinta una sola vez en otro canvas.
 
 import {
-  STR_COLORS, STR_NAMES, STR_WIDTHS, C_BEND, C_HARM, C_TAP, C_CROSS, C_SLIDE, C_HAND, TAU, FRETS,
+  STR_COLORS, STR_NAMES, STR_WIDTHS, C_BEND, C_HARM, C_TAP, C_CROSS, C_SLIDE, C_HAND, C_CHORD, TAU, FRETS,
   rgba, clamp, easeOut, easeInOut, fmtTime, bendLabel, noteName, parsePlan, buildLinks, computeGeometry,
   computeHand, fingerOf, ghostTier, makeWindows, normalizeSettings, visualPolicy, techSummary,
+  chordAt, chordForNoteStart, chordVoicing, handFromVoicing,
 } from './fretboard-model.js'
 
 export const HEADER_RIGHT = 104
@@ -280,14 +281,25 @@ function drawCrossLink(c, g, a, b, pos, t, calm, win) {
   c.restore()
 }
 
+function isTechniqueLink(a, b) {
+  const slideLink = b.slide === 1 || b.slide === 2 || a.slide === 1 || a.slide === 2
+  return slideLink || b.hammer || b.pull
+}
+
+// Enlaces melódicos. Regla «modo acorde»: si los acordes están activos y una nota pertenece a un
+// segmento de acorde (bloque, arpegio o sweep), NO se dibujan conectores entre cuerdas ni arcos
+// normales entre notas del acorde; sólo quedan las técnicas reales (slide/H/P). Los acordes se
+// muestran con su grip y las notas encendiéndose encima.
 function drawLinks(c, g, plan, links, pos, t, calm, win, policy) {
   if (!policy.links) return
+  const chords = ((policy.chordName || policy.chordGrip) && plan.chords && plan.chords.length) ? plan.chords : null
   const notes = plan.notes
   const lead = win.lead
   for (let i = 0; i < notes.length; i++) {
     const j = links.crossNext[i]
     if (j < 0) continue
     const a = notes[i], b = notes[j]
+    if (chords && (chordForNoteStart(chords, a.start) || chordForNoteStart(chords, b.start))) continue
     if (pos < a.start - 290 * win.speed || b.start - pos > lead || pos > b.start + 270 * win.speed) continue
     drawCrossLink(c, g, a, b, pos, t, calm, win)
   }
@@ -296,6 +308,7 @@ function drawLinks(c, g, plan, links, pos, t, calm, win, policy) {
     if (j < 0) continue
     const a = notes[i], b = notes[j]
     if (b.start - a.start <= 0) continue
+    if (chords && !isTechniqueLink(a, b) && (chordForNoteStart(chords, a.start) || chordForNoteStart(chords, b.start))) continue
     if (pos < a.start - 380 * win.speed || b.start - pos > lead || pos > b.start + 270 * win.speed) continue
     drawSameLink(c, g, a, b, pos, t, calm, win)
   }
@@ -610,7 +623,7 @@ export function buildHint(notes, pos, hand, policy) {
   return parts.join(full ? '   ·   ' : '  ·  ')
 }
 
-function drawHeader(c, g, plan, info, notes, pos, hand, policy) {
+function drawHeader(c, g, plan, info, notes, pos, hand, policy, chord) {
   const y = 15
   c.save(); c.textBaseline = 'middle'
   c.textAlign = 'left'; c.font = '800 9.5px system-ui, sans-serif'; c.fillStyle = 'rgba(126,240,255,0.96)'
@@ -622,14 +635,16 @@ function drawHeader(c, g, plan, info, notes, pos, hand, policy) {
   let tw = c.measureText(tname).width + 26
   drawChip(c, lx, y, tw, 18, tname, '#c6e4ff', 'rgba(21,36,62,0.92)', 'rgba(95,135,198,0.55)', '#7ef0ff')
   lx += tw + 8
+  const compact = g.w < 760
   let stText = '■ LISTO', stCol = '#9db2d6'
-  if (info.stateNum === 1) { stText = '▶ REPRODUCIENDO'; stCol = '#7ef0ff' }
-  else if (info.stateNum === 2) { stText = '❚❚ EN PAUSA'; stCol = '#ffd166' }
+  if (info.stateNum === 1) { stText = compact ? '▶' : '▶ REPRODUCIENDO'; stCol = '#7ef0ff' }
+  else if (info.stateNum === 2) { stText = compact ? '❚❚' : '❚❚ EN PAUSA'; stCol = '#ffd166' }
+  else if (compact) { stText = '■' }
   c.font = '700 9px system-ui, sans-serif'
   tw = c.measureText(stText).width + 20
   drawChip(c, lx, y, tw, 18, stText, stCol, 'rgba(14,24,42,0.92)', rgba(stCol, 0.38), null)
   lx += tw + 10
-  if (policy.mode === 'escuchar' || policy.mode === 'tocar') {
+  if (!compact && (policy.mode === 'escuchar' || policy.mode === 'tocar')) {
     const mt = policy.mode === 'escuchar' ? 'OÍDO' : 'TOCAR'
     const mc = policy.mode === 'escuchar' ? '#b9a7ff' : '#ffd166'
     c.font = '800 8px system-ui, sans-serif'
@@ -639,7 +654,16 @@ function drawHeader(c, g, plan, info, notes, pos, hand, policy) {
       lx += mw + 8
     }
   }
-  let rx = g.w - HEADER_RIGHT
+  if (chord && policy.chordName) {
+    const ct = chord.label + (chord.source === 0 && chord.conf > 0 ? ' · ' + chord.conf + '%' : '')
+    c.font = '800 9.5px system-ui, sans-serif'
+    const cw = c.measureText(ct).width + 24
+    if (lx + cw < g.w - (compact ? 72 : HEADER_RIGHT) - (compact ? 62 : 150)) {
+      drawChip(c, lx, y, cw, 18, ct, '#d6ffef', 'rgba(8,32,24,0.94)', rgba(C_CHORD, 0.62), C_CHORD)
+      lx += cw + 8
+    }
+  }
+  let rx = g.w - (compact ? 72 : HEADER_RIGHT)
   c.textAlign = 'right'; c.font = '800 10.5px system-ui, sans-serif'; c.fillStyle = 'rgba(180,248,255,0.96)'
   const bpmTxt = '♩ = ' + info.effBpm + ' BPM'
   c.fillText(bpmTxt, rx, y); rx -= c.measureText(bpmTxt).width + 14
@@ -665,20 +689,78 @@ function drawCenterMessage(c, g, title, sub) {
   c.restore()
 }
 
-// Dibuja la capa dinámica (cabecera, mano, arcos, notas y técnicas) sobre un canvas limpio.
+// Capa del acorde predicho: grip completo sobre el mástil.
+//   - Tono aún no tocado en el segmento: anillo menta hueco + grado (R, 3, 5, ♭7…).
+//   - Tono ya ejecutado (no activo): marcador tenue relleno con grado.
+//   - Tono sonando ahora: halo + anillo menta alrededor de la nota real (que se dibuja encima).
+function drawChordLayer(c, g, notes, chord, voicing, pos, win, policy) {
+  const pre = 250 * win.speed
+  const alpha = pos < chord.start ? 0.45 + 0.55 * clamp(1 - (chord.start - pos) / Math.max(1, pre), 0, 1) : 1
+  c.save()
+  for (let s = 0; s < 6; s++) {
+    const f = voicing.frets[s]
+    if (f < 0) continue
+    const x = g.xFret(f), y = g.yString(s), deg = voicing.degrees[s]
+    let active = false, played = false
+    for (const n of notes) {
+      if (n.start > pos) break
+      if (n.s !== s || n.f !== f) continue
+      if (n.start >= chord.start - 1) {
+        if (pos >= n.start && pos < n.end) active = true
+        if (n.start <= pos) played = true
+      }
+    }
+    if (active) {
+      c.fillStyle = rgba(C_CHORD, 0.13 * alpha); dot(c, x, y, g.markerR + 5.6)
+      c.strokeStyle = rgba(C_CHORD, 0.92 * alpha); c.lineWidth = 1.7
+      c.beginPath(); c.arc(x, y, g.markerR + 3.7, 0, TAU); c.stroke()
+    } else if (played) {
+      const r = g.markerR - 1.0
+      c.fillStyle = rgba(C_CHORD, 0.16 * alpha); dot(c, x, y, r)
+      c.strokeStyle = rgba(C_CHORD, 0.45 * alpha); c.lineWidth = 1.2
+      c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke()
+      if (policy.chordDegrees) {
+        c.font = '800 7.8px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'
+        c.fillStyle = rgba(C_CHORD, 0.82 * alpha); c.fillText(deg, x, y + 0.5)
+      }
+    } else {
+      const r = g.markerR - 0.3
+      c.fillStyle = rgba(C_CHORD, 0.07 * alpha); dot(c, x, y, r)
+      c.strokeStyle = rgba(C_CHORD, 0.9 * alpha); c.lineWidth = 1.8
+      c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke()
+      c.textAlign = 'center'; c.textBaseline = 'middle'
+      if (policy.chordDegrees) {
+        c.font = '800 8.6px system-ui, sans-serif'
+        c.fillStyle = rgba(C_CHORD, Math.min(1, 0.98 * alpha)); c.fillText(deg, x, y + 0.5)
+      } else {
+        c.fillStyle = rgba(C_CHORD, 0.85 * alpha); dot(c, x, y, 2.2)
+      }
+    }
+  }
+  c.restore()
+}
+
+// Dibuja la capa dinámica (cabecera, mano, acordes, arcos, notas y técnicas) sobre un canvas limpio.
 // info = { stateNum, effBpm, trackName, percussion, calm, policy }; win = makeWindows(policy, speed).
 export function drawDynamic(c, g, plan, links, pos, playing, t, info, win) {
   const notes = plan.notes
   const policy = info.policy
   const hasNotes = !info.percussion && notes.length > 0
   let hand = null
+  let chord = null
+  let voicing = null
   if (hasNotes) {
+    if (policy.chordName || policy.chordGrip) {
+      chord = chordAt(plan.chords, pos, 250 * win.speed)
+      if (chord && policy.chordGrip) voicing = chordVoicing(chord, notes, { start: chord.start, end: chord.end })
+    }
     if (policy.hand !== 'none') {
-      hand = computeHand(notes, pos, win.hand)
+      hand = voicing ? handFromVoicing(voicing, notes, pos) : computeHand(notes, pos, win.hand)
       if (hand) drawHandBand(c, g, hand, policy.hand)
     }
     drawStringFx(c, g, notes, pos, t, info.calm)
     drawLinks(c, g, plan, links, pos, t, info.calm, win, policy)
+    if (chord && policy.chordGrip && voicing) drawChordLayer(c, g, notes, chord, voicing, pos, win, policy)
     for (const n of notes) {
       if (n.start > pos) break
       if (n.end <= pos && pos - n.end <= win.trail) drawReleaseNote(c, g, n, pos, win)
@@ -705,7 +787,7 @@ export function drawDynamic(c, g, plan, links, pos, playing, t, info, win) {
       if (pos >= n.start && pos < n.end) drawActiveNote(c, g, n, pos, t, playing, info.calm, policy)
     }
   }
-  drawHeader(c, g, plan, info, hasNotes ? notes : [], pos, hand, policy)
+  drawHeader(c, g, plan, info, hasNotes ? notes : [], pos, hand, policy, chord)
   if (info.percussion) drawCenterMessage(c, g, 'PISTA DE PERCUSIÓN', 'Elige una pista con cuerdas para ver el mástil animado')
   else if (!hasNotes) drawCenterMessage(c, g, 'SIN NOTAS EN ESTA PISTA', 'Cambia a una pista melódica o carga otra canción')
 }
