@@ -229,6 +229,63 @@ pub fn gb_speed(handle: u64) -> f32 {
     s.model.transport.speed
 }
 
+/// Metrónomo audible activado (1) o desactivado (0).
+@export("gb_metronome")
+pub fn gb_metronome(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.metronome { 1u32 } else { 0u32 }
+}
+
+/// Pulsos (negras) por compás en la posición actual.
+@export("gb_metro_beats")
+pub fn gb_metro_beats(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 4u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let tick = guitarbook.core.ms_to_tick(s.model.plan, s.model.transport.position_ms)
+    guitarbook.core.metronome_at(s.model.plan, tick).beats.to_u32()
+}
+
+/// BPM efectivo en la posición actual (tempo nominal del compás × velocidad).
+@export("gb_bpm")
+pub fn gb_bpm(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 120.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let tick = guitarbook.core.ms_to_tick(s.model.plan, s.model.transport.position_ms)
+    let mp = guitarbook.core.metronome_at(s.model.plan, tick)
+    mp.bpm.to_f32() * s.model.transport.speed
+}
+
+/// Alterna el metrónomo desde el host (menú). Devuelve el estado nuevo (1 ON / 0 OFF).
+@export("gb_metronome_toggle")
+pub fn gb_metronome_toggle(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.metronome = !s.model.metronome
+    if s.model.metronome { s.model.metro_t0 = s.model.clock_ms }
+    if s.model.metronome { 1u32 } else { 0u32 }
+}
+
+/// Fija el metrónomo encendido/apagado desde el host. Devuelve el estado nuevo.
+@export("gb_metronome_set")
+pub fn gb_metronome_set(handle: u64, on: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let want = on != 0u32
+    if want && !s.model.metronome { s.model.metro_t0 = s.model.clock_ms }
+    s.model.metronome = want
+    if want { 1u32 } else { 0u32 }
+}
+
+/// Fija el tempo efectivo exacto en BPM (30–300) desde el host. Devuelve 1 si se aplicó.
+@export("gb_set_bpm")
+pub fn gb_set_bpm(handle: u64, bpm: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    guitarbook.app.set_bpm_value(mut s.model, bpm)
+    1u32
+}
+
 /// Carga un archivo (bytes + nombre) en el modelo: parsea, reemplaza canción/plan/layout
 /// y reinicia el transporte. Devuelve 0 si ok; el detalle queda en `load_error`.
 @export("gb_load")
@@ -248,6 +305,7 @@ pub fn gb_load(handle: u64, data: [u8], name: [u8]) -> u32 {
             s.model.layout_start = 0u64
             s.model.layout = guitarbook.app.window_layout(s.model.song, s.model.view_w, 0u64, 0u64)
             s.model.transport = guitarbook.core.TransportState {}
+            s.model.metro_t0 = s.model.clock_ms
             s.model.scroll_y = 0.0
             return 0u32
         }
@@ -279,8 +337,13 @@ pub fn gb_load_error(handle: u64, mut out: [u8]) -> u32 {
 pub fn gb_toggle_play(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
+    let was_playing = s.model.transport.state == .Playing
+    let tick0 = guitarbook.core.ms_to_tick(s.model.plan, s.model.transport.position_ms)
+    let mp0 = guitarbook.core.metronome_at(s.model.plan, tick0)
+    let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.model.transport.speed)
     let (t, _evs) = guitarbook.core.apply(s.model.transport, guitarbook.core.Command.TogglePlay, s.model.plan)
     s.model.transport = t
+    guitarbook.app.sync_metro_phase(mut s.model, was_playing, old_eff, mp0.beats)
     1u32
 }
 
@@ -289,8 +352,10 @@ pub fn gb_toggle_play(handle: u64) -> u32 {
 pub fn gb_set_speed(handle: u64, pct: u32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
+    let old_speed = s.model.transport.speed
     let (t, _evs) = guitarbook.core.apply(s.model.transport, guitarbook.core.Command.SetSpeed(pct), s.model.plan)
     s.model.transport = t
+    if s.model.transport.state != .Playing && s.model.transport.speed != old_speed { s.model.metro_t0 = s.model.clock_ms }
     1u32
 }
 
@@ -300,8 +365,12 @@ pub fn gb_set_speed(handle: u64, pct: u32) -> u32 {
 pub fn gb_advance(handle: u64, dt_ms: f64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let (t, _evs) = guitarbook.core.advance(s.model.transport, dt_ms, s.model.plan)
+    let dt: f64 = if dt_ms > 0.0 { if dt_ms > 5000.0 { 5000.0 } else { dt_ms } } else { 0.0 }
+    s.model.clock_ms += dt
+    let was_playing = s.model.transport.state == .Playing
+    let (t, _evs) = guitarbook.core.advance(s.model.transport, dt, s.model.plan)
     s.model.transport = t
+    if was_playing && t.state != .Playing { s.model.metro_t0 = s.model.clock_ms }
     if t.state == .Playing { 1u32 } else if t.state == .Paused { 2u32 } else { 0u32 }
 }
 
@@ -381,6 +450,24 @@ pub fn gb_audio_slice(handle: u64, from_ms: f64, to_ms: f64, mut out: [u8]) -> u
                     }
                 }
             }
+        }
+    }
+    // Rejilla del metrónomo: M iniMs bpm pulso pulsosPorCompas (pulso 0 = acentuado)
+    let m_from = if from_ms > 1000.0 { guitarbook.core.ms_to_tick(plan, from_ms - 1000.0) } else { 0u64 }
+    let m_to = guitarbook.core.ms_to_tick(plan, to_ms + 1000.0)
+    let metro_list = guitarbook.core.metronome_beats(plan, m_from, m_to)
+    for mb in metro_list.view_of() {
+        let mb_ms_f = guitarbook.core.tick_to_ms(plan, mb.tick)
+        if mb_ms_f >= from_ms && mb_ms_f < to_ms {
+            text.push("M ")
+            std.text.push_u64(mut text, mb_ms_f.to_u64())
+            text.push(" ")
+            std.text.push_u64(mut text, mb.bpm.to_u64())
+            text.push(" ")
+            std.text.push_u64(mut text, mb.beat)
+            text.push(" ")
+            std.text.push_u64(mut text, mb.beats)
+            text.push("\n")
         }
     }
     let bytes = std.bytes.of_str(text)

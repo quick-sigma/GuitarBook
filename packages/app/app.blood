@@ -6,9 +6,13 @@ namespace guitarbook.app
 /// Compases maquetados por ventana (≈ 4 sistemas en RAM).
 pub const WINDOW_MEASURES: u64 = 28u64
 
+/// Rango del tempo configurable con el slider (BPM enteros, paso 1).
+pub const BPM_MIN: u32 = 30u32
+pub const BPM_MAX: u32 = 300u32
+
 /// Altura visible máxima del lector: deja sitio a cabecera, transporte y barra de estado.
 pub fn viewer_height(view_h: f32) -> f32 {
-    let h = view_h - 410.0
+    let h = view_h - 450.0
     if h > 560.0 { 560.0 } else if h < 230.0 { 230.0 } else { h }
 }
 
@@ -51,6 +55,12 @@ pub struct Model {
     pub layout_start: u64 = 0u64,
     /// Total de compases de la canción (todas las páginas).
     pub total_measures: u64 = 0u64,
+    /// Metrónomo audible activado (ON/OFF).
+    pub metronome: bool = false,
+    /// Reloj real acumulado (ms) que avanza el host, para la fase del metrónomo libre.
+    pub clock_ms: f64 = 0.0,
+    /// Instante (clock_ms) en que arrancó la fase actual del metrónomo libre.
+    pub metro_t0: f64 = 0.0,
 }
 
 @derive(Copy, Eq)
@@ -61,6 +71,11 @@ pub enum Msg {
     Restart
     ToggleLoop
     SetSpeed(u32)
+    /// Fija el tempo efectivo exacto en BPM (slider 30–300).
+    SetBpm(u32)
+    /// Sube/baja el tempo efectivo 1 BPM (−/+).
+    NudgeBpm(i32)
+    ToggleMetronome
     SelectTrack(u64)
     Nudge(i32)
     ScrollBy(i32)
@@ -92,6 +107,37 @@ priv fn sync_window_to_position(mut s: Model) {
     }
 }
 
+
+/// BPM efectivo (tempo nominal del compás × velocidad) redondeado.
+pub fn effective_bpm(s: Model) -> u32 {
+    let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let mp = guitarbook.core.metronome_at(s.plan, tick)
+    guitarbook.core.bpm_at_speed(mp.bpm, s.transport.speed)
+}
+
+/// Fija el tempo efectivo al valor `bpm` (30–300) ajustando la velocidad del transporte.
+/// El BPM mostrado por el metrónomo coincide exactamente con el elegido.
+pub fn set_bpm_value(mut s: Model, bpm: u32) {
+    let b = if bpm < BPM_MIN { BPM_MIN } else if bpm > BPM_MAX { BPM_MAX } else { bpm }
+    let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let mp = guitarbook.core.metronome_at(s.plan, tick)
+    let milli = guitarbook.core.speed_milli_for_bpm(b, mp.bpm)
+    let old_speed = s.transport.speed
+    let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.SetSpeedFine(milli), s.plan)
+    s.transport = t
+    if s.transport.state != .Playing && s.transport.speed != old_speed { s.metro_t0 = s.clock_ms }
+}
+
+/// Reinicia la fase del metrónomo libre si el estado/posición cambiaron su tempo o compás.
+pub fn sync_metro_phase(mut s: Model, was_playing: bool, old_eff: u32, old_beats: u64) {
+    if s.transport.state == .Playing { return }
+    if was_playing { s.metro_t0 = s.clock_ms; return }
+    let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let mp = guitarbook.core.metronome_at(s.plan, tick)
+    let eff = guitarbook.core.bpm_at_speed(mp.bpm, s.transport.speed)
+    if eff != old_eff || mp.beats != old_beats { s.metro_t0 = s.clock_ms }
+}
+
 pub fn Model.new() -> Model {
     let song = guitarbook.app.demo_song()
     let total = song.measure_count()
@@ -102,6 +148,7 @@ pub fn Model.new() -> Model {
         transport: guitarbook.core.TransportState {}, rgb: true, particles: true, looping_active: false, pump_id: 0u64,
         view_w: 1280.0, view_h: 840.0, scroll_y: 0.0, viewer_h: guitarbook.app.viewer_height(840.0),
         layout_start: 0u64, total_measures: total,
+        metronome: false, clock_ms: 0.0, metro_t0: 0.0,
     }
 }
 
@@ -146,21 +193,30 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         // Redibujo alineado al siguiente beat: la partitura es estática entre beats, así que
         // basta un frame justo al cambiar de beat (menos carga de render, cursor sincronizado).
-        let next_ms: i64 = 250i64
+        let next_ms: i64 = if s.metronome { 40i64 } else { 250i64 }
         if s.transport.state == .Playing {
             let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
             let ab_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
+            let spd: f64 = if s.transport.speed > 0.05 { s.transport.speed.to_f64() } else { 1.0 }
+            let best: f64 = 1000000000.0
             if ab_opt is .Some(ab) {
                 let end_ms = guitarbook.core.tick_to_ms(s.plan, ab.start_tick + ab.dur_ticks)
-                let remain = end_ms - s.transport.position_ms
-                let spd: f64 = if s.transport.speed > 0.05 { s.transport.speed.to_f64() } else { 1.0 }
-                let wait = remain / spd
-                if wait < 16.0 { next_ms = 16i64 }
-                else if wait > 500.0 { next_ms = 500i64 }
-                else { next_ms = wait.to_i64() + 8i64 }
-            } else {
-                next_ms = 60i64
+                let wait = (end_ms - s.transport.position_ms) / spd
+                if wait < best { best = wait }
             }
+            if s.metronome {
+                // Despertar también en cada pulso del metrónomo aunque las notas de la pista
+                // sean más largas (las luces del compás siguen cada clic).
+                let mp = guitarbook.core.metronome_at(s.plan, tick)
+                let next_click = mp.start_tick + (mp.beat + 1u64) * guitarbook.core.TICKS_PER_QUARTER
+                let click_ms = guitarbook.core.tick_to_ms(s.plan, next_click)
+                let wait_m = (click_ms - s.transport.position_ms) / spd
+                if wait_m < best { best = wait_m }
+            }
+            if best > 999999999.0 { next_ms = 60i64 }
+            else if best < 16.0 { next_ms = 16i64 }
+            else if best > 500.0 { next_ms = 500i64 }
+            else { next_ms = best.to_i64() + 8i64 }
         }
         cmds.after(std.time.millis(next_ms), Msg.Frame(id))
         return cmds
@@ -168,19 +224,34 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match msg {
         .Frame(_) => {}
         .TogglePlay => {
+            let was_playing = s.transport.state == .Playing
+            let tick0 = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let mp0 = guitarbook.core.metronome_at(s.plan, tick0)
+            let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.transport.speed)
             let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.TogglePlay, s.plan)
             s.transport = t
+            guitarbook.app.sync_metro_phase(mut s, was_playing, old_eff, mp0.beats)
             guitarbook.app.sync_window_to_position(mut s)
         }
         .Stop => {
+            let was_playing = s.transport.state == .Playing
+            let tick0 = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let mp0 = guitarbook.core.metronome_at(s.plan, tick0)
+            let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.transport.speed)
             let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.Stop, s.plan)
             s.transport = t
+            guitarbook.app.sync_metro_phase(mut s, was_playing, old_eff, mp0.beats)
             guitarbook.app.sync_window_to_position(mut s)
         }
         .Restart => {
+            let was_playing = s.transport.state == .Playing
+            let tick0 = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let mp0 = guitarbook.core.metronome_at(s.plan, tick0)
+            let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.transport.speed)
             let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.Stop, s.plan)
             let (t2, _evs2) = guitarbook.core.apply(t, guitarbook.core.Command.Play, s.plan)
             s.transport = t2
+            guitarbook.app.sync_metro_phase(mut s, was_playing, old_eff, mp0.beats)
             guitarbook.app.sync_window_to_position(mut s)
         }
         .ToggleLoop => {
@@ -188,8 +259,23 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.transport = t
         }
         .SetSpeed(pct) => {
+            let old_speed = s.transport.speed
             let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.SetSpeed(pct), s.plan)
             s.transport = t
+            if s.transport.state != .Playing && s.transport.speed != old_speed { s.metro_t0 = s.clock_ms }
+        }
+        .SetBpm(bpm) => {
+            guitarbook.app.set_bpm_value(mut s, bpm)
+        }
+        .NudgeBpm(d) => {
+            let cur = guitarbook.app.effective_bpm(s).to_i32()
+            let next = cur + d
+            let nb: u32 = if next < BPM_MIN.to_i32() { BPM_MIN } else if next > BPM_MAX.to_i32() { BPM_MAX } else { next.to_u32() }
+            guitarbook.app.set_bpm_value(mut s, nb)
+        }
+        .ToggleMetronome => {
+            s.metronome = !s.metronome
+            if s.metronome { s.metro_t0 = s.clock_ms }
         }
         .SelectTrack(i) => {
             if i < s.song.tracks.len() {
@@ -238,7 +324,10 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
         }
         .Nudge(dir) => {
+            let was_playing = s.transport.state == .Playing
             let cur = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+            let mp0 = guitarbook.core.metronome_at(s.plan, cur)
+            let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.transport.speed)
             let target = if dir > 0 {
                 cur + 1920u64
             } else if cur > 1920u64 {
@@ -246,12 +335,13 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             } else { 0u64 }
             let (t, _evs) = guitarbook.core.apply(s.transport, guitarbook.core.Command.SeekTick(target), s.plan)
             s.transport = t
+            guitarbook.app.sync_metro_phase(mut s, was_playing, old_eff, mp0.beats)
             guitarbook.app.sync_window_to_position(mut s)
         }
     }
     // Reinicia el pulso de UI con un id nuevo (rápido al reproducir, lento en reposo).
     s.pump_id += 1u64
-    let delay: i64 = if s.transport.state == .Playing { 33i64 } else { 250i64 }
+    let delay: i64 = if s.transport.state == .Playing { 33i64 } else if s.metronome { 40i64 } else { 250i64 }
     cmds.after(std.time.millis(delay), Msg.Frame(s.pump_id))
     cmds
 }
@@ -507,8 +597,7 @@ pub fn draw_scrollbar(s: Model, viewer_h: f32, mut c: ui.canvas.Ctx) {
     })
 }
 /// Barra de progreso con perilla luminosa y marcas de compás.
-pub fn draw_progress(s: Model, mut c: ui.canvas.Ctx) {
-    let w = 340.0
+pub fn draw_progress(s: Model, mut c: ui.canvas.Ctx, w: f32) {
     let total = s.plan.total_ms
     let frac: f32 = if total > 0.0 { (s.transport.position_ms / total).to_f32() } else { 0.0 }
     let clamped = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
@@ -547,6 +636,61 @@ pub fn draw_progress(s: Model, mut c: ui.canvas.Ctx) {
     c.arc(ui.canvas.Pt.new(kx, y), 10.5, 0.0, TAU, ui.canvas.StrokeStyle { width: 2.0, ink: col(255u8, 66u8, 178u8, 0.8) })
 }
 
+/// Luces de pulso del compás: la activa se enciende (la del pulso 1 más brillante).
+pub fn draw_beat_dots(dot_count: u64, active: i64, mut c: ui.canvas.Ctx, w: f32) {
+    let n = if dot_count < 1u64 { 1u64 } else if dot_count > 8u64 { 8u64 } else { dot_count }
+    let y = 9.0
+    let i = 0u64
+    while i < n {
+        let x = 10.0 + i.to_f32() * 20.0
+        let is_on = active >= 0i64 && i.to_i64() == active
+        if is_on {
+            let ink = if i == 0u64 { col(225u8, 252u8, 255u8, 1.0) } else { col(34u8, 230u8, 255u8, 1.0) }
+            c.arc(ui.canvas.Pt.new(x, y), 9.5, 0.0, TAU, ui.canvas.StrokeStyle { width: 1.4, ink: col(34u8, 230u8, 255u8, 0.45) })
+            c.arc(ui.canvas.Pt.new(x, y), 4.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 6.5, ink })
+        } else {
+            c.arc(ui.canvas.Pt.new(x, y), 4.4, 0.0, TAU, ui.canvas.StrokeStyle { width: 2.0, ink: col(120u8, 148u8, 196u8, 0.55) })
+            c.arc(ui.canvas.Pt.new(x, y), 4.4, 0.0, TAU, ui.canvas.StrokeStyle { width: 6.0, ink: col(40u8, 56u8, 88u8, 0.85) })
+        }
+        i += 1u64
+    }
+}
+
+/// Slider de tempo: riel con marcas cada 30 BPM, relleno cian y perilla blanca.
+pub fn draw_bpm_slider(eff_bpm: u32, mut c: ui.canvas.Ctx, w: f32) {
+    let y = 16.0
+    let x0 = 10.0
+    let x1 = w - 10.0
+    let span = if x1 > x0 { x1 - x0 } else { 1.0 }
+    let lo = BPM_MIN.to_f32()
+    let hi = BPM_MAX.to_f32()
+    let v = eff_bpm.to_f32()
+    let frac = if v <= lo { 0.0 } else if v >= hi { 1.0 } else { (v - lo) / (hi - lo) }
+    c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(x1, y), ui.canvas.StrokeStyle {
+        width: 6.0, ink: col(150u8, 170u8, 210u8, 0.18), caps: ui.CAP_ROUND,
+    })
+    let m = 0u64
+    while m <= 9u64 {
+        let mx = x0 + span * (m.to_f32() / 9.0)
+        c.line(ui.canvas.Pt.new(mx, y - 5.0), ui.canvas.Pt.new(mx, y + 5.0), ui.canvas.StrokeStyle {
+            width: 1.0, ink: col(150u8, 170u8, 210u8, 0.30),
+        })
+        m += 1u64
+    }
+    if frac > 0.004 {
+        let px = x0 + span * frac
+        c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(px, y), ui.canvas.StrokeStyle {
+            width: 6.0, ink: col(34u8, 230u8, 255u8, 0.95), caps: ui.CAP_ROUND,
+        })
+        c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(px, y), ui.canvas.StrokeStyle {
+            width: 14.0, ink: col(34u8, 230u8, 255u8, 0.14), caps: ui.CAP_ROUND,
+        })
+    }
+    let kx = x0 + span * frac
+    c.arc(ui.canvas.Pt.new(kx, y), 6.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 3.0, ink: col(255u8, 255u8, 255u8, 1.0) })
+    c.arc(ui.canvas.Pt.new(kx, y), 10.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 2.0, ink: col(34u8, 230u8, 255u8, 0.78) })
+}
+
 // ————————————————————————————— Vista —————————————————————————————
 
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
@@ -556,6 +700,21 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let playing = s.transport.state == .Playing
     let n_measures = s.plan.total_ticks
     let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+    let metro_pos = guitarbook.core.metronome_at(s.plan, tick)
+    let base_bpm = metro_pos.bpm
+    let eff_bpm = guitarbook.core.bpm_at_speed(base_bpm, s.transport.speed)
+    let dot_count = if metro_pos.beats > 8u64 { 8u64 } else if metro_pos.beats < 1u64 { 1u64 } else { metro_pos.beats }
+    // Pulso activo: durante la reproducción lo marca el plan; en reposo, el reloj libre.
+    let dot_active: i64 = if playing {
+        if metro_pos.beat < dot_count { metro_pos.beat.to_i64() } else { -1i64 }
+    } else if s.metronome {
+        let beat_ms = 60000.0 / (if eff_bpm > 0u32 { eff_bpm.to_f64() } else { 120.0 })
+        let elapsed = s.clock_ms - s.metro_t0
+        let beats_el = if elapsed > 0.0 { elapsed / beat_ms } else { 0.0 }
+        (beats_el.to_u64() % dot_count).to_i64()
+    } else {
+        -1i64
+    }
     let active_opt = guitarbook.core.active_beat(s.plan, s.track, tick)
     let cur_measure: u64 = 0u64
     let cur_beat: u64 = 0u64
@@ -583,7 +742,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let pos_frac: f32 = if s.plan.total_ms > 0.0 { (s.transport.position_ms / s.plan.total_ms).to_f32() } else { 0.0 }
     let time_now = fmt_time(s.transport.position_ms)
     let time_total = fmt_time(s.plan.total_ms)
-    let speed_pct = (s.transport.speed * 100.0).to_u32()
+    let speed_pct = (s.transport.speed * 100.0 + 0.5).to_u32()
 
     // Estilos base
     let root_style = v.style(ui.Style { bg: .Some(col(5u8, 7u8, 16u8, 1.0)) })
@@ -653,18 +812,27 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     })
     let info_main = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(col(230u8, 240u8, 255u8, 1.0)) })
     let info_sub = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), color: .Some(col(120u8, 145u8, 188u8, 1.0)) })
-    let speed_active = v.style(ui.Style {
-        bg: .Some(col(34u8, 230u8, 255u8, 0.18)), border_w: 1.0, border: .Some(col(34u8, 230u8, 255u8, 0.85)),
-        radius: 13.0, pad: ui.Insets.xy(8.0, 5.0),
-        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(165u8, 246u8, 255u8, 1.0)),
+    let metro_on = v.style(ui.Style {
+        bg: .Some(col(16u8, 58u8, 82u8, 0.95)), border_w: 1.0, border: .Some(col(34u8, 230u8, 255u8, 0.9)),
+        radius: 15.0, pad: ui.Insets.xy(10.0, 6.0),
+        font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(col(175u8, 248u8, 255u8, 1.0)),
+        hover_bg: .Some(col(20u8, 72u8, 100u8, 1.0)),
     })
-    let speed_idle = v.style(ui.Style {
-        bg: .Some(col(15u8, 20u8, 36u8, 0.9)), border_w: 1.0, border: .Some(col(80u8, 105u8, 150u8, 0.28)),
-        radius: 13.0, pad: ui.Insets.xy(8.0, 5.0),
-        font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center), color: .Some(col(150u8, 170u8, 200u8, 1.0)),
+    let metro_off = v.style(ui.Style {
+        bg: .Some(col(15u8, 20u8, 36u8, 0.9)), border_w: 1.0, border: .Some(col(80u8, 105u8, 150u8, 0.35)),
+        radius: 15.0, pad: ui.Insets.xy(10.0, 6.0),
+        font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(col(160u8, 178u8, 208u8, 1.0)),
+        hover_bg: .Some(col(22u8, 30u8, 52u8, 1.0)),
     })
+    let bpm_style = v.style(ui.Style { font: ui.Font.sized(15.5, ui.FACE_BOLD), color: .Some(col(180u8, 248u8, 255u8, 1.0)) })
+    let bpm_sub = v.style(ui.Style { font: ui.Font.sized(9.5, ui.FACE_SEMIBOLD), color: .Some(col(112u8, 134u8, 174u8, 1.0)) })
     let footer_style = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(col(100u8, 118u8, 152u8, 1.0)) })
     let footer_right = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Right), color: .Some(col(100u8, 118u8, 152u8, 1.0)) })
+
+    let bar_inner_w = if vp.w > 320.0 { vp.w - 124.0 } else { 1156.0 }
+    let prog_w = { let raw = bar_inner_w - 448.0; if raw < 240.0 { 240.0 } else if raw > 920.0 { 920.0 } else { raw } }
+    let dots_w = 14.0 + dot_count.to_f32() * 20.0
+    let slider_w = { let raw = bar_inner_w - 464.0 - dots_w - 10.0; if raw < 180.0 { 180.0 } else if raw > 720.0 { 720.0 } else { raw } }
 
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
         v.canvas("bg", ui.Size { w: vp.w, h: vp.h }) { mut c, _ => guitarbook.app.draw_bg(s, vp.w, vp.h, mut c) }
@@ -862,40 +1030,63 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
 
             v.space()
 
-            // ——— Barra de transporte ———
-            v.row("transport", ui.Box { h: .Fixed { pt: 72.0 }, style: bar_style, align: .Center, gap: 12.0 }) { mut v =>
-                v.col("restart", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(Msg.Restart)
-                    v.text_box("g", "◀◀", .Fill, .Hug, round_style)
-                }
-                v.col("play", ui.Box { w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 48.0 }, style: play_style, align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(Msg.TogglePlay)
-                    v.text_box("g", if playing { "❚❚" } else { "▶" }, .Fill, .Hug, play_style)
-                }
-                v.col("stop", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(Msg.Stop)
-                    v.text_box("g", "■", .Fill, .Hug, round_style)
-                }
-                let loop_style = if s.transport.looping { toggle_on } else { pill_idle }
-                v.col("loop", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 34.0 }, style: loop_style, align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(Msg.ToggleLoop)
-                    v.text_box("g", "LOOP", .Fill, .Hug, loop_style)
-                }
-                v.col("info", ui.Box { w: .Fixed { pt: 128.0 }, gap: 2.0 }) { mut v =>
-                    v.text_box("time", "${time_now} / ${time_total}", .Fill, .Hug,info_main)
-                    v.text_box("sub", "BEAT ${cur_beat + 1u64} · ${speed_pct}%", .Fill, .Hug,info_sub)
-                }
-                v.canvas("progress", ui.Size { w: 300.0, h: 30.0 }) { mut c, _ => guitarbook.app.draw_progress(s, mut c) }
-                let speeds: [u32; 5] = [50u32, 75u32, 100u32, 125u32, 150u32]
-                for i in 0..5u64 {
-                    let pct = speeds[i]
-                    let active_sp = speed_pct == pct
-                    let sst = if active_sp { speed_active } else { speed_idle }
-                    let label = if pct == 50u32 { "0.5×" } else if pct == 75u32 { "0.75×" } else if pct == 100u32 { "1×" } else if pct == 125u32 { "1.25×" } else { "1.5×" }
-                    v.col_ix(100u64 + i, ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 30.0 }, style: sst, align: .Center, justify: .Center }) { mut v =>
-                        v.on_click(Msg.SetSpeed(pct))
-                        v.text_box("l", label, .Fill, .Hug, sst)
+            // ——— Barra de transporte + metrónomo público ———
+            v.col("transport", ui.Box { h: .Fixed { pt: 112.0 }, style: bar_style, gap: 8.0, justify: .Center }) { mut v =>
+                v.row("trow", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0 }) { mut v =>
+                    v.col("restart", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.Restart)
+                        v.text_box("g", "◀◀", .Fill, .Hug, round_style)
                     }
+                    v.col("play", ui.Box { w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 44.0 }, style: play_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.TogglePlay)
+                        v.text_box("g", if playing { "❚❚" } else { "▶" }, .Fill, .Hug, play_style)
+                    }
+                    v.col("stop", ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.Stop)
+                        v.text_box("g", "■", .Fill, .Hug, round_style)
+                    }
+                    let loop_style = if s.transport.looping { toggle_on } else { pill_idle }
+                    v.col("loop", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 34.0 }, style: loop_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.ToggleLoop)
+                        v.text_box("g", "LOOP", .Fill, .Hug, loop_style)
+                    }
+                    v.col("info", ui.Box { w: .Fixed { pt: 150.0 }, gap: 2.0 }) { mut v =>
+                        v.text_box("time", "${time_now} / ${time_total}", .Fill, .Hug, info_main)
+                        v.text_box("sub", "BEAT ${metro_pos.beat + 1u64} / ${metro_pos.beats}", .Fill, .Hug, info_sub)
+                    }
+                    v.canvas("progress", ui.Size { w: prog_w, h: 30.0 }) { mut c, _ => guitarbook.app.draw_progress(s, mut c, prog_w) }
+                    v.space()
+                }
+                v.row("mrow", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                    let mst = if s.metronome { metro_on } else { metro_off }
+                    v.col("metro", ui.Box { w: .Fixed { pt: 176.0 }, h: .Fixed { pt: 32.0 }, style: mst, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.ToggleMetronome)
+                        v.text_box("g", if s.metronome { "● METRÓNOMO ON" } else { "○ METRÓNOMO OFF" }, .Fill, .Hug, mst)
+                    }
+                    v.canvas("dots", ui.Size { w: dots_w, h: 18.0 }) { mut c, _ => guitarbook.app.draw_beat_dots(dot_count, dot_active, mut c, dots_w) }
+                    v.col("bpmblock", ui.Box { w: .Fixed { pt: 168.0 }, gap: 0.0, align: .Start }) { mut v =>
+                        v.text_box("bpm", "♩ = ${eff_bpm} BPM", .Fill, .Hug, bpm_style)
+                        v.text_box("orig", "ORIG. ${base_bpm} BPM · ${speed_pct}%", .Fill, .Hug, bpm_sub)
+                    }
+                    v.col("bpm_down", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.NudgeBpm(-1))
+                        v.text_box("g", "−", .Fill, .Hug, round_style)
+                    }
+                    v.col("bpm_slider", ui.Box { w: .Fixed { pt: slider_w }, h: .Fixed { pt: 32.0 } }) { mut v =>
+                        v.on_drag { e =>
+                            let w_eff = if slider_w > 24.0 { slider_w - 20.0 } else { 1.0 }
+                            let raw = (e.x - e.rect.x - 10.0) / w_eff
+                            let r = if raw < 0.0 { 0.0 } else if raw > 1.0 { 1.0 } else { raw }
+                            let bpm = (guitarbook.app.BPM_MIN.to_f32() + r * (guitarbook.app.BPM_MAX - guitarbook.app.BPM_MIN).to_f32() + 0.5).to_u32()
+                            .Some(Msg.SetBpm(bpm))
+                        }
+                        v.canvas("track", ui.Size { w: slider_w, h: 32.0 }) { mut c, _ => guitarbook.app.draw_bpm_slider(eff_bpm, mut c, slider_w) }
+                    }
+                    v.col("bpm_up", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, style: round_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(Msg.NudgeBpm(1))
+                        v.text_box("g", "+", .Fill, .Hug, round_style)
+                    }
+                    v.space()
                 }
             }
 
@@ -906,7 +1097,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                 }
                 v.space()
                 v.col("rightbox", ui.Box { w: .Fixed { pt: 520.0 }, align: .End }) { mut v =>
-                    v.text_box("right", "ESPACIO: PLAY/PAUSA", .Fill, .Hug, footer_right)
+                    v.text_box("right", "ESPACIO: PLAY/PAUSA · TEMPO: SLIDER 30–300 BPM", .Fill, .Hug, footer_right)
                 }
             }
         }

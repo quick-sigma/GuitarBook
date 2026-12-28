@@ -137,3 +137,86 @@ test "Modifiers: capas datos, audible y visual" {
     )
     assert merged.hammer && merged.pull && merged.slide == .Shift
 }
+
+test "metrónomo: rejilla de pulsos, acentos y tempo" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    assert plan.measures.len() == 1u64
+    assert plan.measures[0u64].dur_ticks == 1920u64
+    let p = guitarbook.core.metronome_at(plan, 500u64)
+    assert p.beat == 1u64 && p.beats == 4u64 && p.bpm == 120u32
+    let beats = guitarbook.core.metronome_beats(plan, 0u64, 1920u64)
+    assert beats.len() == 4u64
+    assert beats[0u64].accent && beats[0u64].tick == 0u64 && beats[0u64].beat == 0u64
+    assert !beats[1u64].accent && beats[1u64].tick == 480u64
+    assert beats[3u64].tick == 1440u64
+    // Ventana parcial [480, 1440): solo pulsos 1 y 2, sin acento
+    let sub = guitarbook.core.metronome_beats(plan, 480u64, 1440u64)
+    assert sub.len() == 2u64
+    assert sub[0u64].beat == 1u64 && !sub[0u64].accent && sub[1u64].beat == 2u64
+}
+
+test "metrónomo sigue cambios de compás y tempo" {
+    let tuning = guitarbook.core.standard_tuning()
+    let m1: Vec<guitarbook.core.Beat> = []
+    let i = 0u64
+    while i < 4u64 { m1.push(guitarbook.core.Beat.empty(480u64)); i += 1u64 }
+    let m2: Vec<guitarbook.core.Beat> = []
+    let j = 0u64
+    while j < 3u64 { m2.push(guitarbook.core.Beat.empty(480u64)); j += 1u64 }
+    let measures: Vec<guitarbook.core.Measure> = []
+    measures.push(guitarbook.core.Measure { number: 1u64, beats: move m1, tempo: 0u32, marker: "", repeat_start: false, repeat_end: false })
+    measures.push(guitarbook.core.Measure { number: 2u64, beats: move m2, tempo: 60u32, marker: "", repeat_start: false, repeat_end: false })
+    let tracks: Vec<guitarbook.core.Track> = []
+    tracks.push(guitarbook.core.Track { name: "Lead", instrument: "Electric Guitar", percussion: false, tuning, measures: move measures })
+    let song = guitarbook.core.Song { title: "T", artist: "", album: "", tempo: 120u32, tracks: move tracks }
+    let plan = guitarbook.core.unfold(song)
+    assert plan.measures.len() == 2u64
+    // m1: 4 negras a 120 = 2000 ms; m2: 3 negras a 60 = 3000 ms -> total 5000 ms
+    assert (plan.total_ms - 5000.0).abs() < 0.001
+    let pos2 = guitarbook.core.metronome_at(plan, 2000u64)
+    assert pos2.bpm == 60u32 && pos2.beats == 3u64 && pos2.beat == 0u64
+    let beats = guitarbook.core.metronome_beats(plan, 0u64, plan.total_ticks)
+    assert beats.len() == 7u64
+    assert beats[4u64].accent && beats[4u64].bpm == 60u32 && beats[4u64].tick == 1920u64
+    assert beats[6u64].tick == 2880u64 && !beats[6u64].accent
+    // Al final de la canción devuelve el último compás
+    let endp = guitarbook.core.metronome_at(plan, plan.total_ticks)
+    assert endp.bpm == 60u32 && endp.beats == 3u64
+}
+
+test "velocidad fina: el slider fija un BPM exacto" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    // 123 BPM sobre 120 = 1.025x
+    assert guitarbook.core.speed_milli_for_bpm(123u32, 120u32) == 1025u32
+    let (s1, _) = guitarbook.core.apply(guitarbook.core.TransportState {}, guitarbook.core.Command.SetSpeedFine(1025u32), plan)
+    assert guitarbook.core.bpm_at_speed(120u32, s1.speed) == 123u32
+    // 90 BPM sobre 120 = 0.75x exacto
+    let milli = guitarbook.core.speed_milli_for_bpm(90u32, 120u32)
+    assert milli == 750u32
+    let (s2, _) = guitarbook.core.apply(s1, guitarbook.core.Command.SetSpeedFine(milli), plan)
+    assert s2.speed > 0.7499 && s2.speed < 0.7501
+    assert guitarbook.core.bpm_at_speed(120u32, s2.speed) == 90u32
+    // 300 BPM sobre 60 = 5x
+    assert guitarbook.core.speed_milli_for_bpm(300u32, 60u32) == 5000u32
+    assert guitarbook.core.bpm_at_speed(60u32, 5.0) == 300u32
+}
+test "el BPM del slider acelera o frena la pista en la misma proporción" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    // 150 BPM sobre 120 = 1.25x: 1000 ms reales recorren 1250 ms de pista
+    let m150 = guitarbook.core.speed_milli_for_bpm(150u32, 120u32)
+    let (a, _) = guitarbook.core.apply(guitarbook.core.TransportState {}, guitarbook.core.Command.SetSpeedFine(m150), plan)
+    let (b, _) = guitarbook.core.apply(a, guitarbook.core.Command.Play, plan)
+    let (c, _) = guitarbook.core.advance(b, 1000.0, plan)
+    assert (c.position_ms - 1250.0).abs() < 0.01
+    // 90 BPM sobre 120 = 0.75x: 1000 ms reales recorren 750 ms de pista
+    let m90 = guitarbook.core.speed_milli_for_bpm(90u32, 120u32)
+    let (d, _) = guitarbook.core.apply(b, guitarbook.core.Command.SetSpeedFine(m90), plan)
+    let (e, _) = guitarbook.core.advance(d, 1000.0, plan)
+    assert (e.position_ms - 750.0).abs() < 0.01
+    // El BPM efectivo tras cada cambio coincide exactamente con el del metrónomo
+    assert guitarbook.core.bpm_at_speed(120u32, c.speed) == 150u32
+    assert guitarbook.core.bpm_at_speed(120u32, e.speed) == 90u32
+}

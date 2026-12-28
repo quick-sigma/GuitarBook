@@ -16,6 +16,10 @@ Lector de tablaturas y partituras (**solo lectura**) escrito en **[Blood](https:
   - Redibujo **alineado al beat** (no malgasta CPU entre beats) y cursor karaoke; etiquetas de técnica sobre cada nota.
   - Barra de estado superior con menú **Archivo / Reproducción / Vista / Sonido** basado en diccionario anidado extensible, con *hooks* e inyección de dependencias.
   - **Mezclador de pistas**: volumen 0–150 % y mute por pista (un bus `GainNode` por pista en la mezcla).
+- **Metrónomo público + tempo con slider** (en la barra de transporte):
+  - Visible siempre en la pantalla principal: interruptor ON/OFF, luces de pulso del compás, lectura de BPM efectivo, BPM original, porcentaje de velocidad y botones −/+ (±1 BPM).
+  - **Slider de 30 a 300 BPM (paso 1 BPM)**: fija el BPM exacto; está ligado al tempo de la pista, así que al acelerar la reproducción la canción avanza más rápido y al frenar avanza más lento en la misma proporción.
+  - Al reproducir, el metrónomo hace clic en la rejilla de la canción (con acento en el pulso 1 y siguiendo cambios de tempo); en pausa o detenido funciona como metrónomo libre al BPM elegido.
 - **Audio**:
   - Sampler propio de **SoundFont 2 (PCM 16-bit)** y **SF3 (Ogg Vorbis)** en `web/soundfont.js`, sin dependencias, con decodificación perezosa y precarga de las muestras de la canción.
   - **3 bancos** cargables desde *Sonido*: **Alta calidad** (SF2 32 MB, por defecto), **Equilibrado** (SF2 gzip 29 MB, sin pérdida) y **Ultra ligero** (SF3 4 MB).
@@ -76,10 +80,10 @@ packages/app         UI MVU: Model/Msg/on/draw, demo original, etiquetas de téc
 packages/web         exportaciones Wasm (open_surface/step_surface, gb_audio_slice, gb_advance, gb_load…)
 web/                 app estática: index.html, host ui.web, audio.js, soundfont.js, menú (signals/DI), soundfonts/
 scripts/             blood_build.sh (stage/test/web) y patch_host.py
-docs/                arquitectura, crítica, sonido y ADRs 0001–0010
+docs/                arquitectura, crítica, sonido y ADRs 0001–0011
 ```
 
-Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [ADRs](docs/adr/).
+Documentación: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) · [docs/CRITICA-ARQUITECTURA.md](docs/CRITICA-ARQUITECTURA.md) · [docs/SONIDO.md](docs/SONIDO.md) · [ADRs](docs/adr/) (metrónomo y tempo: [ADR 0011](docs/adr/0011-metronomo-y-tempo.md)).
 
 ## Bancos de sonido y créditos
 

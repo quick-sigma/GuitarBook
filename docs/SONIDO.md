@@ -25,6 +25,20 @@ se sustituye sin cortar la reproducción.
 - Reparto de ganancia por familia (melódicos/piano/órgano/batería) y compresor suave
   (−7 dB, 3:1) como limitador para que la batería no tape a las guitarras.
 
+## Metrónomo y tempo (`web/audio.js` + Wasm)
+
+- El slider de la barra de transporte fija el **BPM efectivo** (30–300, paso 1): la velocidad del
+  transporte se calcula como `BPM / tempoDelCompas` y la canción avanza en proporción exacta
+  (150 BPM sobre 120 = 1.25×; 90 BPM = 0.75×).
+- **Reproduciendo**, Wasm exporta la rejilla de pulsos (`M iniMs bpm pulso pulsosPorCompás`) en las
+  mismas ventanas de 20 s que las notas; el scheduler JS programa los clics con el mismo ancla de
+  `AudioContext.currentTime` que las notas. El acento (pulso 1) suena a 1660 Hz y el pulso normal a
+  1100 Hz, con un transitorio de ruido; ambos pasan por `metroBus`, cuya ganancia abre/cierra el
+  interruptor ON/OFF al instante.
+- **Detenido o en pausa**, si el metrónomo está ON suena libre al BPM efectivo con lookahead propio
+  (0.035–0.14 s) y reinicia la fase al cambiar BPM, velocidad o compás. Al pulsar play se cancelan
+  los clics libres pendientes para no solaparse con la rejilla de la canción.
+- Ver [ADR 0011](adr/0011-metronomo-y-tempo.md) para el detalle de diseño.
 ## Créditos y licencias
 - **GeneralUser GS 2.0.3** © S. Christian Collins — *GeneralUser GS License v2.0*
   (uso libre en música propia y en proyectos de software, modificación y redistribución).

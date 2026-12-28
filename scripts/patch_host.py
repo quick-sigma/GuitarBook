@@ -2,11 +2,11 @@ import pathlib, sys
 web = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'web')
 NL = chr(10)
 
-# window.js: audioPlan/audioState/loadBytes en el objeto de openWindow
+# window.js: audioPlan/audioState/loadBytes + transporte y metrónomo en openWindow
 p = web / 'window.js'; s = p.read_text()
+anchor = "    get dead() { return dead },"
+assert anchor in s, 'window.js anchor'
 if 'loadBytes(' not in s:
-    anchor = "    get dead() { return dead },"
-    assert anchor in s, 'window.js anchor'
     methods = """    audioPlan() {
       return guard(() => {
         const cap = 4 * 1024 * 1024
@@ -19,7 +19,7 @@ if 'loadBytes(' not in s:
       })
     },
     audioState() {
-      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle)])
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])
     },
     audioSlice(fromMs, toMs) {
       return guard(() => {
@@ -58,13 +58,25 @@ if 'loadBytes(' not in s:
     },
 """
     s = s.replace(anchor, methods + anchor, 1)
-    extra = NL.join([
-        '    audioTick(dtMs) { return guard(() => e.gb_advance(handle, dtMs)) },',
-        '    togglePlay() { return guard(() => e.gb_toggle_play(handle)) },',
-        '    setSpeed(pct) { return guard(() => e.gb_set_speed(handle, pct >>> 0)) },',
+else:
+    # Compatibilidad con window.js ya parcheado en builds anteriores
+    old_state = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle)])"
+    new_state = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])"
+    if old_state in s:
+        s = s.replace(old_state, new_state, 1)
+
+if 'audioTick(dtMs) {' not in s:
+    s = s.replace(anchor, "    audioTick(dtMs) { return guard(() => e.gb_advance(handle, dtMs)) }," + NL
+        + "    togglePlay() { return guard(() => e.gb_toggle_play(handle)) }," + NL
+        + "    setSpeed(pct) { return guard(() => e.gb_set_speed(handle, pct >>> 0)) }," + NL + anchor, 1)
+if 'metronomeToggle() {' not in s:
+    extra2 = NL.join([
+        "    metronomeToggle() { return guard(() => e.gb_metronome_toggle(handle)) },",
+        "    metronomeSet(on) { return guard(() => e.gb_metronome_set(handle, on ? 1 : 0)) },",
+        "    setBpm(bpm) { return guard(() => e.gb_set_bpm(handle, bpm >>> 0)) },",
     ]) + NL
-    s = s.replace(anchor, extra + anchor, 1)
-    p.write_text(s)
+    s = s.replace(anchor, extra2 + anchor, 1)
+p.write_text(s)
 
 # host.js: imports de audio/fileopen + arranque tras openWindow
 p = web / 'host.js'; s = p.read_text()

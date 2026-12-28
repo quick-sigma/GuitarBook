@@ -21,9 +21,20 @@ pub struct PlanBeat {
     pub tempo: u32
 }
 
+/// Compás desplegado: inicio y duración en ticks, tempo vigente y compás original.
+@derive(Copy, Eq, Show)
+pub struct PlanMeasure {
+    pub measure: u64
+    pub start_tick: u64
+    pub dur_ticks: u64
+    pub tempo: u32
+}
+
 pub struct PlaybackPlan {
     pub beats: Vec<PlanBeat>
     pub tempos: Vec<TempoMark>
+    /// Línea de tiempo de compases desplegados (orden de reproducción).
+    pub measures: Vec<PlanMeasure>
     /// Rango [inicio, longitud) de cada pista dentro de `beats` (ordenado por start_tick).
     pub track_ranges: Vec<(u64, u64)>
     pub total_ticks: u64
@@ -89,6 +100,7 @@ pub fn unfold(song: Song) -> PlaybackPlan {
     let n_tracks = song.tracks.len()
     let starts: Vec<u64> = []
     let tempos: Vec<TempoMark> = []
+    let measures: Vec<PlanMeasure> = []
     tempos.push(TempoMark { tick: 0u64, bpm: song.tempo })
     let total_ticks: u64 = 0u64
     let cur_tempo: u32 = song.tempo
@@ -110,8 +122,10 @@ pub fn unfold(song: Song) -> PlaybackPlan {
         if cur_tempo != tempos[tempos.len() - 1u64].bpm {
             tempos.push(TempoMark { tick: total_ticks, bpm: cur_tempo })
         }
+        let md_eff: u64 = if md > 0u64 { md } else { TICKS_PER_QUARTER * 4u64 }
         starts.push(total_ticks)
-        total_ticks += if md > 0u64 { md } else { TICKS_PER_QUARTER * 4u64 }
+        measures.push(PlanMeasure { measure: m, start_tick: total_ticks, dur_ticks: md_eff, tempo: cur_tempo })
+        total_ticks += md_eff
     }
     let beats: Vec<PlanBeat> = []
     let track_ranges: Vec<(u64, u64)> = []
@@ -148,7 +162,7 @@ pub fn unfold(song: Song) -> PlaybackPlan {
         t += 1u64
     }
     let plan = PlaybackPlan {
-        beats: move beats, tempos: move tempos, track_ranges: move track_ranges,
+        beats: move beats, tempos: move tempos, measures: move measures, track_ranges: move track_ranges,
         total_ticks, total_ms: 0.0, total_beats,
     }
     plan.total_ms = tick_to_ms(plan, total_ticks)
@@ -202,6 +216,99 @@ pub fn ms_to_tick(plan: PlaybackPlan, ms: f64) -> u64 {
     plan.total_ticks
 }
 
+/// Número de pulsos (negras) que abarca un compás; mínimo 1.
+pub fn quarter_beats(dur_ticks: u64) -> u64 {
+    let q = (dur_ticks + TICKS_PER_QUARTER / 2u64) / TICKS_PER_QUARTER
+    if q < 1u64 { 1u64 } else { q }
+}
+
+/// Posición del metrónomo en un tick: compás desplegado, pulso dentro del compás, número
+/// de pulsos del compás, tempo nominal (sin velocidad) y límites del compás.
+@derive(Copy, Eq, Show)
+pub struct MetroPos {
+    pub measure: u64 = 0u64
+    pub beat: u64 = 0u64
+    pub beats: u64 = 4u64
+    pub bpm: u32 = 120u32
+    pub start_tick: u64 = 0u64
+    pub dur_ticks: u64 = 1920u64
+}
+
+/// Un clic del metrónomo sobre la línea de tiempo desplegada (en ticks de canción).
+@derive(Copy, Eq, Show)
+pub struct MetroBeat {
+    pub tick: u64
+    pub bpm: u32
+    pub beat: u64
+    pub beats: u64
+    pub accent: bool
+}
+
+/// Posición del metrónomo en `tick`. Fuera de rango (final de la canción) devuelve el
+/// último compás para que el tempo y el compás sigan siendo válidos.
+pub fn metronome_at(plan: PlaybackPlan, tick: u64) -> MetroPos {
+    let fallback_bpm: u32 = if plan.tempos.len() > 0u64 { plan.tempos[0u64].bpm } else { 120u32 }
+    let res = MetroPos {
+        measure: 0u64, beat: 0u64, beats: 4u64, bpm: fallback_bpm,
+        start_tick: 0u64, dur_ticks: TICKS_PER_QUARTER * 4u64,
+    }
+    let found = false
+    for m in plan.measures.view_of() {
+        if !found && tick >= m.start_tick && tick < m.start_tick + m.dur_ticks {
+            let beats = quarter_beats(m.dur_ticks)
+            let b = (tick - m.start_tick) / TICKS_PER_QUARTER
+            let beat = if b >= beats { beats - 1u64 } else { b }
+            res = MetroPos { measure: m.measure, beat, beats, bpm: m.tempo, start_tick: m.start_tick, dur_ticks: m.dur_ticks }
+            found = true
+        }
+    }
+    if !found && plan.measures.len() > 0u64 {
+        let m = plan.measures[plan.measures.len() - 1u64]
+        let beats = quarter_beats(m.dur_ticks)
+        res = MetroPos {
+            measure: m.measure, beat: beats - 1u64, beats, bpm: m.tempo,
+            start_tick: m.start_tick, dur_ticks: m.dur_ticks,
+        }
+    }
+    res
+}
+
+/// Pulsos del metrónomo cuyo tick cae en [from_tick, to_tick). El primer pulso de cada
+/// compás es el acentuado (`accent`).
+pub fn metronome_beats(plan: PlaybackPlan, from_tick: u64, to_tick: u64) -> Vec<MetroBeat> {
+    let out: Vec<MetroBeat> = []
+    for m in plan.measures.view_of() {
+        if m.start_tick + m.dur_ticks > from_tick && m.start_tick < to_tick {
+            let beats = quarter_beats(m.dur_ticks)
+            let k = 0u64
+            while k < beats {
+                let t = m.start_tick + k * TICKS_PER_QUARTER
+                if t >= from_tick && t < to_tick && t < m.start_tick + m.dur_ticks {
+                    out.push(MetroBeat { tick: t, bpm: m.tempo, beat: k, beats, accent: k == 0u64 })
+                }
+                k += 1u64
+            }
+        }
+    }
+    out
+}
+
+/// Milésimas de velocidad (speed × 1000) para que un tempo base suene exactamente en `bpm`.
+/// Redondeo al más cercano y límites 0.05×–12×.
+pub fn speed_milli_for_bpm(bpm: u32, base_bpm: u32) -> u32 {
+    let base: u64 = if base_bpm == 0u32 { 120u64 } else { base_bpm.to_u64() }
+    let num = bpm.to_u64() * 1000u64 + base / 2u64
+    let milli = num / base
+    if milli < 50u64 { 50u32 } else if milli > 12000u64 { 12000u32 } else { milli.to_u32() }
+}
+
+/// BPM efectivo (redondeado) de un tempo base a una velocidad dada.
+pub fn bpm_at_speed(base_bpm: u32, speed: f32) -> u32 {
+    let sp: f32 = if speed > 0.0 { speed } else { 1.0 }
+    let v = base_bpm.to_f32() * sp
+    (v + 0.5).to_u32()
+}
+
 /// Tiempo de reproducción activo para una pista en un tick dado (búsqueda binaria).
 pub fn active_beat(plan: PlaybackPlan, track: u64, tick: u64) -> Option<PlanBeat> {
     if track >= plan.track_ranges.len() { return .None }
@@ -247,6 +354,8 @@ pub enum Command {
     Stop
     ToggleLoop
     SetSpeed(u32)
+    /// Velocidad fina en milésimas (1025 = 1.025×), para fijar un BPM exacto.
+    SetSpeedFine(u32)
     SeekTick(u64)
     SeekFraction(u32)
 }
@@ -295,6 +404,12 @@ pub fn apply(s: TransportState, cmd: Command, plan: PlaybackPlan) -> (TransportS
         }
         .SetSpeed(pct) => {
             let sp = pct.to_f32() / 100.0
+            next = TransportState { state: next.state, position_ms: next.position_ms, speed: sp, looping: next.looping }
+            evs.push(.StateChanged)
+        }
+        .SetSpeedFine(milli) => {
+            let m = if milli < 50u32 { 50u32 } else if milli > 12000u32 { 12000u32 } else { milli }
+            let sp = m.to_f32() / 1000.0
             next = TransportState { state: next.state, position_ms: next.position_ms, speed: sp, looping: next.looping }
             evs.push(.StateChanged)
         }
