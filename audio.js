@@ -29,6 +29,38 @@ let freeClickTotal = 0
 let lastWasmPos = 0
 // Metrónomo libre (transporte detenido o en pausa): fase, tempo y clics pendientes.
 let freeMetro = { active: false, nextTime: 0, beat: 0, bpm: 0, speed: 0, count: 4, pending: [] }
+// Cuenta atrás 3-2-1 del loop (la controla el transporte de Blood; aquí solo se oyen clics y se pinta el overlay).
+let loopCountin = { active: false, digit: 0 }
+let ciLastDigit = 0
+function fmtClockShort(ms) {
+  const t = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+  const m = Math.floor(t / 60), sec = t % 60
+  return m + ':' + (sec < 10 ? '0' + sec : sec)
+}
+function setCountinUI(digit, startMs, endMs) {
+  const el = document.getElementById('gb-countin')
+  if (!el) return
+  if (!(digit > 0)) {
+    if (!el.hidden) el.hidden = true
+    ciLastDigit = 0
+    return
+  }
+  if (el.hidden) el.hidden = false
+  const num = document.getElementById('gb-countin-num')
+  const lab = document.getElementById('gb-countin-label')
+  if (digit !== ciLastDigit) {
+    ciLastDigit = digit
+    if (num) {
+      num.textContent = String(digit)
+      num.classList.remove('pop')
+      void num.offsetWidth
+      num.classList.add('pop')
+    }
+  }
+  const dots = el.querySelectorAll('.ci-dots i')
+  for (let i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i < digit)
+  if (lab) lab.textContent = 'CUENTA ATRÁS · LOOP ' + fmtClockShort(startMs) + ' – ' + fmtClockShort(endMs)
+}
 const LOOKAHEAD_MS = 250
 // Bits del protocolo de audio (guitarbook.core.Modifiers.to_bits)
 const F_HAMMER = 1, F_PULL = 2, F_SLIDE = 4, F_BEND = 8, F_HARMONIC = 16, F_PALM = 32, F_GHOST = 64
@@ -509,6 +541,7 @@ export function reloadPlan(ui) {
   bufStartMs = 0; bufEndMs = 0; lastScheduledStart = -1; lastPitch = new Map()
   clicks = []; clickIdx = 0; lastClickStart = -1
   freeMetro.active = false; freeMetro.beat = 0; freeMetro.nextTime = 0; freeMetro.pending = []
+  loopCountin.active = false; loopCountin.digit = 0; setCountinUI(0, 0, 0)
   idx = 0; lastPos = -1; prevState = 0; anchorCtx = 0; anchorSong = 0; anchorSpeed = 1
   reloadWindow(ui, 0)
   preloadBankSamples()
@@ -650,6 +683,10 @@ function tick(ui) {
   let metroOn = false
   let effBpm = 120
   let beatCount = 4
+  let loopStartMs = 0
+  let loopEndMs = 0
+  let countinMs = 0
+  let countinBeatMs = 0
   try {
     ui.audioTick(dt)
     const st = ui.audioState()
@@ -660,12 +697,19 @@ function tick(ui) {
     metroOn = !!st[3]
     effBpm = st[4] || 120
     beatCount = st[5] || 4
+    loopStartMs = Number(st[7]) || 0
+    loopEndMs = Number(st[8]) || 0
+    countinMs = Number(st[9]) || 0
+    countinBeatMs = Number(st[10]) || 0
   } catch (e) { return }
-  setMetroOpen(metroOn || countingIn)
+  const inLoopCountin = state === 1 && countinMs > 0.001 && countinBeatMs > 0.001
+  if (state !== 1 && loopCountin.active) { loopCountin.active = false; loopCountin.digit = 0 }
+  setMetroOpen(metroOn || countingIn || inLoopCountin || loopCountin.active)
   if (state !== 1) {
     if (prevState === 1) { silenceAll(); lastPitch = new Map() }
     prevState = state
     lastPos = wasmPos
+    setCountinUI(0, 0, 0)
     if (ctx && metroOn) {
       if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
       tickFreeMetronome(effBpm, speed, beatCount)
@@ -683,6 +727,42 @@ function tick(ui) {
   }
   freeMetro.active = false
   freeMetro.pending = []
+  if (inLoopCountin) {
+    // Cuenta atrás 3-2-1 del loop: la posición está congelada en el inicio; no se programan notas.
+    if (!loopCountin.active) {
+      loopCountin.active = true
+      loopCountin.digit = 0
+      silenceAll(); lastPitch = new Map()
+      idx = lowerBound(wasmPos - 20)
+      lastScheduledStart = -1
+      lastClickStart = -1
+      clickIdx = lowerBoundClicks(wasmPos - 20)
+    }
+    const digit = Math.max(1, Math.min(3, Math.ceil(countinMs / countinBeatMs - 0.001)))
+    if (ctx) {
+      if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
+      if (digit !== loopCountin.digit) { playClick(ctx.currentTime + 0.015, digit === 3); loopCountin.digit = digit }
+      anchorSong = wasmPos
+      anchorCtx = ctx.currentTime
+      anchorSpeed = speed
+    } else {
+      loopCountin.digit = digit
+    }
+    prevState = 1
+    lastPos = wasmPos
+    lastWasmPos = wasmPos
+    setCountinUI(digit, loopStartMs, loopEndMs)
+    const __dtCi = performance.now() - __t0
+    tickPerf.last = __dtCi; tickPerf.max = Math.max(tickPerf.max, __dtCi); tickPerf.sum += __dtCi; tickPerf.n++
+    return
+  }
+  if (loopCountin.active) {
+    // Termina la cuenta: el siguiente tick reancla el scheduler y programa notas desde el inicio.
+    loopCountin.active = false
+    loopCountin.digit = 0
+    prevState = 0
+    setCountinUI(0, 0, 0)
+  }
   if (!ctx) return
   if (ctx.state === 'suspended') { ctx.resume().catch(() => {}) }
   const nowCtx = ctx.currentTime
@@ -690,7 +770,7 @@ function tick(ui) {
   const jumpedBack = prevState === 1 && wasmPos < lastPos - 60
   const drift = prevState === 1 ? Math.abs(wasmPos - expected) : 0
   let resetIdx = false
-  if (prevState !== 1 || speed !== anchorSpeed || jumpedBack || drift > 500) {
+  if (prevState !== 1 || speed !== anchorSpeed || jumpedBack || drift > 140) {
     const hardReset = prevState !== 1 || jumpedBack || speed !== anchorSpeed
     // Solo se silencia en pausa/seek/loop/cambio de velocidad; una deriva leve se reancla
     // sin cortar las voces que ya están sonando.
@@ -750,6 +830,7 @@ const tickPerf = { last: 0, max: 0, sum: 0, n: 0 }
 // mientras reproduce usa el mismo ancla de AudioContext que el scheduler; en pausa/detenido usa
 // la última posición conocida de Wasm. No modifica nada.
 function smoothPosition() {
+  if (loopCountin.active) return lastWasmPos
   if (prevState === 1 && ctx && ctx.state === 'running') {
     return anchorSong + (ctx.currentTime - anchorCtx) * 1000 * anchorSpeed
   }

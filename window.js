@@ -204,7 +204,7 @@ export async function openWindow(bytes, width, height, reduced) {
       })
     },
     audioState() {
-      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle)])
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle), e.gb_countin_ms(handle), e.gb_countin_beat_ms(handle)])
     },
     fretboardPlan() {
       return guard(() => {

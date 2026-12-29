@@ -306,15 +306,9 @@ export function initFretboard(ui) {
     prevPlayPos = null
     loopPass = 0
     infoCache.t = 0
-    const bpm = (st && st[4]) ? Math.round(st[4]) : 120
-    const go = () => {
-      let s2 = null
-      try { s2 = ui.audioState ? ui.audioState() : null } catch (e) { s2 = null }
-      if (!s2 || s2[1] !== 1) { try { if (ui.togglePlay) ui.togglePlay() } catch (e) {} }
-      infoCache.t = 0
-    }
-    const a2 = window.__gbAudio
-    if (a2 && a2.countIn) a2.countIn(4, bpm, go); else go()
+    // Con looping activo, el transporte de Blood arranca con la cuenta atrás 3-2-1 (clics + overlay).
+    try { if (ui.togglePlay) ui.togglePlay() } catch (e) {}
+    infoCache.t = 0
   }
 
   // ——— render ———
