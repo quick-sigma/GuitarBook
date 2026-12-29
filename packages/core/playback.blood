@@ -343,10 +343,86 @@ pub struct TransportState {
     /// el transporte repite [loop_start_ms, loop_end_ms) en lugar de la canción completa.
     pub loop_start_ms: f64 = 0.0
     pub loop_end_ms: f64 = 0.0
+    /// Cuenta atrás 3-2-1 del loop (ms reales restantes). Mientras > 0 la posición no avanza.
+    pub countin_ms: f64 = 0.0
+    /// Duración en ms reales de un pulso de la cuenta atrás (para derivar 3, 2, 1).
+    pub countin_beat_ms: f64 = 0.0
 }
 
 pub fn TransportState.playing(s: TransportState) -> bool {
     s.state == .Playing
+}
+
+/// ¿Hay un rango de loop A–B utilizable dentro de la canción?
+pub fn TransportState.has_loop_range(s: TransportState, plan: PlaybackPlan) -> bool {
+    s.loop_end_ms > s.loop_start_ms + 50.0 && s.loop_end_ms <= plan.total_ms + 0.5 && s.loop_start_ms >= 0.0
+}
+
+/// ¿La cuenta atrás 3-2-1 está activa?
+pub fn TransportState.in_countin(s: TransportState) -> bool {
+    s.countin_ms > 0.001 && s.countin_beat_ms > 0.001
+}
+
+/// Dígito visible de la cuenta atrás: 3, 2 o 1 (0 si no hay cuenta atrás).
+pub fn countin_digit(s: TransportState) -> u64 {
+    if !s.in_countin() { return 0u64 }
+    let beats = s.countin_ms / s.countin_beat_ms
+    let mut_placeholder = 0u64
+    let _ = mut_placeholder
+    let d0 = beats.to_u64()
+    let d = if beats - d0.to_f64() > 0.0001 { d0 + 1u64 } else { d0 }
+    if d < 1u64 { 1u64 } else if d > 3u64 { 3u64 } else { d }
+}
+
+/// Duración real (ms) de un pulso a la velocidad actual en `pos_ms` (para la cuenta 3-2-1).
+pub fn beat_ms_at(pos_ms: f64, speed: f32, plan: PlaybackPlan) -> f64 {
+    let tick = ms_to_tick(plan, pos_ms)
+    let bpm = bpm_at(plan.tempos.view_of(), tick)
+    let eff = bpm_at_speed(bpm, speed)
+    if eff > 0u32 { 60000.0 / eff.to_f64() } else { 500.0 }
+}
+
+/// Devuelve (ticks de inicio, ticks de fin) del primer tiempo desplegado de (track, measure, beat).
+pub fn beat_ticks(plan: PlaybackPlan, track: u64, measure: u64, beat: u64) -> Option<(u64, u64)> {
+    if track >= plan.track_ranges.len() { return .None }
+    let range = plan.track_ranges[track]
+    let i = range.0
+    let end_i = range.0 + range.1
+    while i < end_i {
+        let b = plan.beats[i]
+        if b.measure == measure && b.beat == beat {
+            return .Some((b.start_tick, b.start_tick + b.dur_ticks))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Clic en la partitura: salta a `ms`, quita el loop/rango A–B y cancela cualquier cuenta atrás.
+pub fn seek_clear_loop(s: TransportState, ms: f64, plan: PlaybackPlan) -> TransportState {
+    let target = if ms < 0.0 { 0.0 } else if ms > plan.total_ms { plan.total_ms } else { ms }
+    TransportState {
+        state: s.state, position_ms: target, speed: s.speed, looping: false,
+        loop_start_ms: 0.0, loop_end_ms: 0.0, countin_ms: 0.0, countin_beat_ms: 0.0,
+    }
+}
+
+/// Selección de un rango en la partitura: fija [start_ms, end_ms), activa looping, coloca el
+/// cursor al inicio y arranca la reproducción con cuenta atrás 3-2-1.
+pub fn loop_selection(s: TransportState, start_ms: f64, end_ms: f64, plan: PlaybackPlan) -> TransportState {
+    let total = plan.total_ms
+    let st0 = if start_ms < 0.0 { 0.0 } else if start_ms > total { total } else { start_ms }
+    let st = if st0 > total - 60.0 && total > 60.0 { total - 60.0 } else { st0 }
+    if end_ms <= start_ms + 0.5 { return seek_clear_loop(s, st, plan) }
+    let en0 = if end_ms > total { total } else { end_ms }
+    let en = if en0 < st + 50.0 { if st + 50.0 > total { total } else { st + 50.0 } } else { en0 }
+    if en <= st + 1.0 { return seek_clear_loop(s, st, plan) }
+    let beat = beat_ms_at(st, s.speed, plan)
+    let cnt = if beat > 0.0 { beat * 3.0 } else { 1500.0 }
+    TransportState {
+        state: .Playing, position_ms: st, speed: s.speed, looping: true,
+        loop_start_ms: st, loop_end_ms: en, countin_ms: cnt, countin_beat_ms: if beat > 0.0 { beat } else { 500.0 },
+    }
 }
 
 /// Comandos (intenciones) que entran al transporte desde la UI u otros componentes.
@@ -378,62 +454,110 @@ pub fn apply(s: TransportState, cmd: Command, plan: PlaybackPlan) -> (TransportS
     let next = s
     match cmd {
         .Play => {
-            let jump = if next.position_ms >= plan.total_ms - 0.001 { 0.0 } else { next.position_ms }
-            let has_range = next.loop_end_ms > next.loop_start_ms + 50.0 && next.loop_end_ms <= plan.total_ms + 0.5
-            if has_range && s.state == .Stopped { jump = next.loop_start_ms }
-            next = TransportState { state: .Playing, position_ms: jump, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            let has_range = s.has_loop_range(plan)
+            let from_stopped = s.state == .Stopped
+            let jump = if from_stopped && has_range { s.loop_start_ms } else if s.position_ms >= plan.total_ms - 0.001 { 0.0 } else { s.position_ms }
+            let start_cnt = s.looping && from_stopped
+            let beat = beat_ms_at(jump, s.speed, plan)
+            let cnt = if start_cnt { beat * 3.0 } else { s.countin_ms }
+            let cb = if start_cnt { beat } else { s.countin_beat_ms }
+            next = TransportState {
+                state: .Playing, position_ms: jump, speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: cnt, countin_beat_ms: cb,
+            }
             if s.state != .Playing { evs.push(.StateChanged) }
         }
         .Pause => {
-            if next.state == .Playing {
-                next = TransportState { state: .Paused, position_ms: next.position_ms, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            if s.state == .Playing {
+                next = TransportState {
+                    state: .Paused, position_ms: s.position_ms, speed: s.speed, looping: s.looping,
+                    loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: s.countin_ms, countin_beat_ms: s.countin_beat_ms,
+                }
                 evs.push(.StateChanged)
             }
         }
         .TogglePlay => {
-            if next.state == .Playing {
-                next = TransportState { state: .Paused, position_ms: next.position_ms, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            if s.state == .Playing {
+                next = TransportState {
+                    state: .Paused, position_ms: s.position_ms, speed: s.speed, looping: s.looping,
+                    loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: s.countin_ms, countin_beat_ms: s.countin_beat_ms,
+                }
             } else {
-                let jump = if next.position_ms >= plan.total_ms - 0.001 { 0.0 } else { next.position_ms }
-                let has_range = next.loop_end_ms > next.loop_start_ms + 50.0 && next.loop_end_ms <= plan.total_ms + 0.5
-                if has_range && next.state == .Stopped { jump = next.loop_start_ms }
-                next = TransportState { state: .Playing, position_ms: jump, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+                let has_range = s.has_loop_range(plan)
+                let from_stopped = s.state == .Stopped
+                let jump = if from_stopped && has_range { s.loop_start_ms } else if s.position_ms >= plan.total_ms - 0.001 { 0.0 } else { s.position_ms }
+                let start_cnt = s.looping && from_stopped
+                let beat = beat_ms_at(jump, s.speed, plan)
+                let cnt = if start_cnt { beat * 3.0 } else { s.countin_ms }
+                let cb = if start_cnt { beat } else { s.countin_beat_ms }
+                next = TransportState {
+                    state: .Playing, position_ms: jump, speed: s.speed, looping: s.looping,
+                    loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: cnt, countin_beat_ms: cb,
+                }
             }
             evs.push(.StateChanged)
         }
         .Stop => {
-            next = TransportState { state: .Stopped, position_ms: 0.0, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            next = TransportState {
+                state: .Stopped, position_ms: 0.0, speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
+            }
             evs.push(.StateChanged)
             evs.push(.BeatChanged)
         }
         .ToggleLoop => {
-            let turning_on = !next.looping
-            let pos = next.position_ms
-            let has_range = next.loop_end_ms > next.loop_start_ms + 50.0 && next.loop_end_ms <= plan.total_ms + 0.5
-            if turning_on && has_range {
-                if pos < next.loop_start_ms - 0.001 || pos >= next.loop_end_ms - 0.001 { pos = next.loop_start_ms }
+            let turning_on = !s.looping
+            let pos = s.position_ms
+            if turning_on && s.has_loop_range(plan) {
+                if pos < s.loop_start_ms - 0.001 || pos >= s.loop_end_ms - 0.001 { pos = s.loop_start_ms }
             }
-            next = TransportState { state: next.state, position_ms: pos, speed: next.speed, looping: turning_on, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            let keep_cnt = turning_on && s.in_countin()
+            next = TransportState {
+                state: s.state, position_ms: pos, speed: s.speed, looping: turning_on,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms,
+                countin_ms: if keep_cnt { s.countin_ms } else { 0.0 },
+                countin_beat_ms: if keep_cnt { s.countin_beat_ms } else { 0.0 },
+            }
             evs.push(.StateChanged)
         }
         .SetSpeed(pct) => {
             let sp = pct.to_f32() / 100.0
-            next = TransportState { state: next.state, position_ms: next.position_ms, speed: sp, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            let beats_left = if s.in_countin() { s.countin_ms / s.countin_beat_ms } else { 0.0 }
+            let nb = beat_ms_at(s.position_ms, sp, plan)
+            let cnt = if beats_left > 0.0 { nb * beats_left } else { s.countin_ms }
+            let cb = if beats_left > 0.0 { nb } else { s.countin_beat_ms }
+            next = TransportState {
+                state: s.state, position_ms: s.position_ms, speed: sp, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: cnt, countin_beat_ms: cb,
+            }
             evs.push(.StateChanged)
         }
         .SetSpeedFine(milli) => {
             let m = if milli < 50u32 { 50u32 } else if milli > 12000u32 { 12000u32 } else { milli }
             let sp = m.to_f32() / 1000.0
-            next = TransportState { state: next.state, position_ms: next.position_ms, speed: sp, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            let beats_left = if s.in_countin() { s.countin_ms / s.countin_beat_ms } else { 0.0 }
+            let nb = beat_ms_at(s.position_ms, sp, plan)
+            let cnt = if beats_left > 0.0 { nb * beats_left } else { s.countin_ms }
+            let cb = if beats_left > 0.0 { nb } else { s.countin_beat_ms }
+            next = TransportState {
+                state: s.state, position_ms: s.position_ms, speed: sp, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: cnt, countin_beat_ms: cb,
+            }
             evs.push(.StateChanged)
         }
         .SeekTick(tick) => {
-            next = TransportState { state: next.state, position_ms: tick_to_ms(plan, tick), speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            next = TransportState {
+                state: s.state, position_ms: tick_to_ms(plan, tick), speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
+            }
             evs.push(.BeatChanged)
         }
         .SeekFraction(permille) => {
             let f = permille.to_f64() / 1000.0
-            next = TransportState { state: next.state, position_ms: plan.total_ms * f, speed: next.speed, looping: next.looping, loop_start_ms: next.loop_start_ms, loop_end_ms: next.loop_end_ms }
+            next = TransportState {
+                state: s.state, position_ms: plan.total_ms * f, speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
+            }
             evs.push(.BeatChanged)
         }
     }
@@ -441,26 +565,57 @@ pub fn apply(s: TransportState, cmd: Command, plan: PlaybackPlan) -> (TransportS
 }
 
 /// Avanza el reloj `dt_ms` (tiempo real). Solo avanza si está reproduciendo.
+/// Si hay cuenta atrás 3-2-1 activa, descuenta primero esos ms reales sin mover la posición.
+/// Al llegar al final de un loop, vuelve al inicio del rango y arranca una nueva cuenta 3-2-1.
 pub fn advance(s: TransportState, dt_ms: f64, plan: PlaybackPlan) -> (TransportState, Vec<TransportEvent>) {
     let evs: Vec<TransportEvent> = []
     if s.state != .Playing { return (s, move evs) }
-    let pos = s.position_ms + dt_ms * s.speed.to_f64()
+    let dt_left = dt_ms
+    let cnt0 = s.countin_ms
+    let cb0 = s.countin_beat_ms
+    if cnt0 > 0.001 && cb0 > 0.001 {
+        if dt_left < cnt0 {
+            let next = TransportState {
+                state: .Playing, position_ms: s.position_ms, speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: cnt0 - dt_left, countin_beat_ms: cb0,
+            }
+            return (next, move evs)
+        }
+        // La cuenta atrás termina en este tick: el resto del tiempo avanza la canción sin cuenta.
+        let over = dt_left - cnt0
+        let next = advance_playing(s.position_ms, over, s, plan, move evs)
+        return next
+    }
+    advance_playing(s.position_ms, dt_left, s, plan, move evs)
+}
+
+priv fn advance_playing(pos0: f64, dt_ms: f64, s: TransportState, plan: PlaybackPlan, move evs0: Vec<TransportEvent>) -> (TransportState, Vec<TransportEvent>) {
+    let evs = evs0
+    let pos = pos0 + dt_ms * s.speed.to_f64()
     let state = s.state
-    let use_range = s.loop_end_ms > s.loop_start_ms + 50.0 && s.loop_end_ms <= plan.total_ms + 0.5
+    let use_range = s.has_loop_range(plan)
     let end_ms = if s.looping && use_range { s.loop_end_ms } else { plan.total_ms }
     let start_ms = if s.looping && use_range { s.loop_start_ms } else { 0.0 }
     if pos >= end_ms {
         if s.looping && end_ms > start_ms {
-            let len = end_ms - start_ms
-            let over = pos - start_ms
-            let wrapped = start_ms + over - (over / len).to_u64().to_f64() * len
-            pos = if wrapped >= end_ms { start_ms } else if wrapped < start_ms { start_ms } else { wrapped }
-        } else {
-            pos = plan.total_ms
-            state = .Stopped
-            evs.push(.Ended)
+            let beat = beat_ms_at(start_ms, s.speed, plan)
+            let next = TransportState {
+                state: .Playing, position_ms: start_ms, speed: s.speed, looping: s.looping,
+                loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms,
+                countin_ms: beat * 3.0, countin_beat_ms: beat,
+            }
+            return (next, move evs)
         }
+        let next = TransportState {
+            state: .Stopped, position_ms: plan.total_ms, speed: s.speed, looping: s.looping,
+            loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
+        }
+        evs.push(.Ended)
+        return (next, move evs)
     }
-    let next = TransportState { state, position_ms: pos, speed: s.speed, looping: s.looping, loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms }
+    let next = TransportState {
+        state, position_ms: pos, speed: s.speed, looping: s.looping,
+        loop_start_ms: s.loop_start_ms, loop_end_ms: s.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
+    }
     (next, move evs)
 }

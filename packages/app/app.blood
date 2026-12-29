@@ -69,6 +69,14 @@ pub struct Model {
     pub fretboard: bool = false,
     /// Revisión de la línea de tiempo del mástil (cambia al cargar canción o cambiar de pista).
     pub fretboard_rev: u32 = 0u32,
+    /// Arrastre de selección sobre la partitura en curso.
+    pub drag_sel: bool = false,
+    /// Índice de tiempo (en layout.beats) donde empezó el arrastre.
+    pub drag_anchor: u64 = 0u64,
+    /// Índice de tiempo (en layout.beats) bajo el puntero durante el arrastre.
+    pub drag_cur: u64 = 0u64,
+    /// Fuerza un pulso de UI rápido (16 ms) tras una interacción (clic/arrastre en partitura).
+    pub frame_fast: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -88,6 +96,11 @@ pub enum Msg {
     Nudge(i32)
     ScrollBy(i32)
     ScrollRatio(u32)
+    /// Puntero sobre la partitura (x, y en coordenadas del layout × 1000): pulsación, movimiento, suelte.
+    ScoreDown(i32, i32)
+    ScoreMove(i32, i32)
+    ScoreUp(i32, i32)
+    ScoreCancel
 }
 
 /// Carga la página de WINDOW_MEASURES compases que contiene `measure`.
@@ -116,6 +129,144 @@ priv fn sync_window_to_position(mut s: Model) {
 }
 
 
+/// Índice de tiempo (en layout.beats) más cercano al punto (lx, ly) en coordenadas del layout
+/// (ly ya incluye el scroll de la ventana). Nunca falla si hay tiempos maquetados.
+pub fn beat_at_point(s: Model, lx: f32, ly: f32) -> Option<u64> {
+    let n = s.layout.beats.len()
+    if n == 0u64 { return .None }
+    let best_i: u64 = 0u64
+    let best_d: f32 = 1000000000.0
+    let bi = 0u64
+    while bi < n {
+        let bs = s.layout.beats[bi]
+        let dx = if lx < bs.x { bs.x - lx } else if lx > bs.x + bs.w { lx - (bs.x + bs.w) } else { 0.0 }
+        let by0 = bs.y
+        let by1 = bs.y + bs.h
+        let dy = if ly < by0 { by0 - ly } else if ly > by1 { ly - by1 } else { 0.0 }
+        let cx = bs.x + bs.w * 0.5
+        let inner = if dx == 0.0 && dy == 0.0 { (lx - cx).abs() * 0.02 } else { 0.0 }
+        let d = dy * 6.0 + dx + inner
+        if d < best_d { best_d = d; best_i = bi }
+        bi += 1u64
+    }
+    .Some(best_i)
+}
+
+/// Límites (inicio_ms, fin_ms) de un tiempo del layout en el plan de reproducción.
+pub fn beat_ms_bounds(s: Model, beat_index: u64) -> Option<(f64, f64)> {
+    if s.layout.beats.get_view(beat_index) is .Some(bs) {
+        if guitarbook.core.beat_ticks(s.plan, s.track, bs.measure, bs.beat) is .Some(br) {
+            let a = guitarbook.core.tick_to_ms(s.plan, br.0)
+            let b = guitarbook.core.tick_to_ms(s.plan, br.1)
+            return .Some((a, b))
+        }
+    }
+    .None
+}
+
+/// ¿El tiempo `bi` del layout pertenece al rango a resaltar (arrastre o loop activo)?
+pub fn selection_beat_selected(s: Model, bi: u64, drag: bool, lo_b: u64, hi_b: u64) -> bool {
+    if drag { return bi >= lo_b && bi <= hi_b }
+    if s.transport.loop_end_ms <= s.transport.loop_start_ms + 50.0 { return false }
+    if guitarbook.app.beat_ms_bounds(s, bi) is .Some(r) {
+        return r.0 < s.transport.loop_end_ms - 1.0 && r.1 > s.transport.loop_start_ms + 1.0
+    }
+    false
+}
+
+/// Resuelve el puntero soltado sobre la partitura:
+/// - mismo tiempo que el ancla (clic): salta ahí y deselecciona/desactiva el loop;
+/// - rango distinto (arrastre): selecciona [lo, hi], activa LOOP y arranca con cuenta 3-2-1.
+pub fn score_pointer_up(mut s: Model, x: f32, y: f32) {
+    if !s.drag_sel { return }
+    let anchor = s.drag_anchor
+    let b_opt = guitarbook.app.beat_at_point(s, x, y)
+    s.drag_sel = false
+    if b_opt is .Some(bi) {
+        s.drag_cur = bi
+        let lo = if anchor < bi { anchor } else { bi }
+        let hi = if anchor < bi { bi } else { anchor }
+        if lo == hi {
+            let r_opt = guitarbook.app.beat_ms_bounds(s, lo)
+            if r_opt is .Some(r) {
+                let was_playing = s.transport.state == .Playing
+                let tick0 = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
+                let mp0 = guitarbook.core.metronome_at(s.plan, tick0)
+                let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, s.transport.speed)
+                s.transport = guitarbook.core.seek_clear_loop(s.transport, r.0, s.plan)
+                guitarbook.app.sync_metro_phase(mut s, was_playing, old_eff, mp0.beats)
+                guitarbook.app.sync_window_to_position(mut s)
+            }
+        } else {
+            let rl_opt = guitarbook.app.beat_ms_bounds(s, lo)
+            if rl_opt is .Some(rl) {
+                let rh_opt = guitarbook.app.beat_ms_bounds(s, hi)
+                if rh_opt is .Some(rh) {
+                    s.transport = guitarbook.core.loop_selection(s.transport, rl.0, rh.1, s.plan)
+                    s.metro_t0 = s.clock_ms
+                    guitarbook.app.sync_window_to_position(mut s)
+                }
+            }
+        }
+    }
+}
+
+/// Resalta en la capa fx el rango seleccionado (arrastre en curso en menta, loop activo en cian).
+pub fn draw_selection(s: Model, viewer_h: f32, mut c: ui.canvas.Ctx) {
+    let layout = s.layout
+    let scroll_y = s.scroll_y
+    let vis_top = scroll_y - 30.0
+    let vis_bot = scroll_y + viewer_h + 30.0
+    let drag = s.drag_sel
+    let anchor = s.drag_anchor
+    let cur = s.drag_cur
+    let lo_b = if anchor < cur { anchor } else { cur }
+    let hi_b = if anchor < cur { cur } else { anchor }
+    let has_loop = s.transport.loop_end_ms > s.transport.loop_start_ms + 50.0
+    if !drag && !has_loop { return }
+    let fill = if drag { col(125u8, 255u8, 196u8, 0.13) } else { col(34u8, 230u8, 255u8, 0.11) }
+    let edge = if drag { col(125u8, 255u8, 196u8, 0.85) } else { col(34u8, 230u8, 255u8, 0.82) }
+    let border_st = ui.canvas.StrokeStyle { width: 1.5, ink: edge }
+    let edge_st = ui.canvas.StrokeStyle { width: 2.4, ink: edge }
+    let n = layout.beats.len()
+    let bi = 0u64
+    while bi < n {
+        if guitarbook.app.selection_beat_selected(s, bi, drag, lo_b, hi_b) {
+            let bs = layout.beats[bi]
+            if guitarbook.sheet.measure_box(layout, bs.measure) is .Some(mb) {
+                if guitarbook.sheet.system_of_measure(layout, bs.measure) is .Some(sys) {
+                    if sys.y + sys.h >= vis_top && sys.y <= vis_bot {
+                        let sys_i = mb.system
+                        let x0 = bs.x
+                        let x1 = bs.x + bs.w
+                        let y0 = sys.y - scroll_y + 6.0
+                        let y1 = sys.y - scroll_y + guitarbook.sheet.SYSTEM_H - 12.0
+                        c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), fill, 0u32)
+                        c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), fill, 0u32)
+                        c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), border_st)
+                        c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x1, y1), border_st)
+                        // Bordes verticales sólo en los extremos del bloque dentro del sistema
+                        let prev_sel = if bi > 0u64 {
+                            let pb = layout.beats[bi - 1u64]
+                            if guitarbook.sheet.measure_box(layout, pb.measure) is .Some(pmb) {
+                                pmb.system == sys_i && guitarbook.app.selection_beat_selected(s, bi - 1u64, drag, lo_b, hi_b)
+                            } else { false }
+                        } else { false }
+                        let next_sel = if bi + 1u64 < n {
+                            let nb = layout.beats[bi + 1u64]
+                            if guitarbook.sheet.measure_box(layout, nb.measure) is .Some(nmb) {
+                                nmb.system == sys_i && guitarbook.app.selection_beat_selected(s, bi + 1u64, drag, lo_b, hi_b)
+                            } else { false }
+                        } else { false }
+                        if !prev_sel { c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x0, y1), edge_st) }
+                        if !next_sel { c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), edge_st) }
+                    }
+                }
+            }
+        }
+        bi += 1u64
+    }
+}
 /// BPM efectivo (tempo nominal del compás × velocidad) redondeado.
 pub fn effective_bpm(s: Model) -> u32 {
     let tick = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
@@ -157,6 +308,7 @@ pub fn Model.new() -> Model {
         view_w: 1280.0, view_h: 840.0, scroll_y: 0.0, viewer_h: guitarbook.app.viewer_height(840.0, false),
         layout_start: 0u64, total_measures: total,
         metronome: false, clock_ms: 0.0, metro_t0: 0.0, fretboard: false, fretboard_rev: 0u32,
+        drag_sel: false, drag_anchor: 0u64, drag_cur: 0u64, frame_fast: false,
     }
 }
 
@@ -175,6 +327,7 @@ pub fn Model.with_size(w: f32, h: f32) -> Model {
 pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Frame(id) {
         if id != s.pump_id { return cmds }
+        s.frame_fast = false
         // El transporte lo avanza el host con tiempo real (gb_advance); aquí solo
         // se mantiene visible el sistema activo (cambiando de ventana si hace falta)
         // y se programa el siguiente pulso.
@@ -225,7 +378,9 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if best < 16.0 { next_ms = 16i64 }
             else if best > 500.0 { next_ms = 500i64 }
             else { next_ms = best.to_i64() + 8i64 }
+            if s.transport.in_countin() { next_ms = 80i64 }
         }
+        if s.drag_sel { next_ms = 16i64 }
         cmds.after(std.time.millis(next_ms), Msg.Frame(id))
         return cmds
     }
@@ -332,6 +487,30 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 s.scroll_y = 0.0
             }
         }
+        .ScoreDown(x, y) => {
+            s.frame_fast = true
+            if guitarbook.app.beat_at_point(s, x.to_f32() / 1000.0, y.to_f32() / 1000.0) is .Some(bi) {
+                s.drag_sel = true
+                s.drag_anchor = bi
+                s.drag_cur = bi
+            }
+        }
+        .ScoreMove(x, y) => {
+            s.frame_fast = true
+            if s.drag_sel {
+                if guitarbook.app.beat_at_point(s, x.to_f32() / 1000.0, y.to_f32() / 1000.0) is .Some(bi) {
+                    s.drag_cur = bi
+                }
+            }
+        }
+        .ScoreUp(x, y) => {
+            s.frame_fast = true
+            guitarbook.app.score_pointer_up(mut s, x.to_f32() / 1000.0, y.to_f32() / 1000.0)
+        }
+        .ScoreCancel => {
+            s.frame_fast = true
+            s.drag_sel = false
+        }
         .Nudge(dir) => {
             let was_playing = s.transport.state == .Playing
             let cur = guitarbook.core.ms_to_tick(s.plan, s.transport.position_ms)
@@ -350,7 +529,7 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     // Reinicia el pulso de UI con un id nuevo (rápido al reproducir, lento en reposo).
     s.pump_id += 1u64
-    let delay: i64 = if s.transport.state == .Playing { 33i64 } else if s.metronome { 40i64 } else { 250i64 }
+    let delay: i64 = if s.drag_sel || s.frame_fast { 16i64 } else if s.transport.state == .Playing { 33i64 } else if s.metronome { 40i64 } else { 250i64 }
     cmds.after(std.time.millis(delay), Msg.Frame(s.pump_id))
     cmds
 }
@@ -553,6 +732,9 @@ pub fn draw_sheet_fx(s: Model, active: Option<guitarbook.core.PlanBeat>, viewer_
             }
         }
     }
+
+    // Resaltado de selección/loop sobre la partitura (antes del cursor).
+    guitarbook.app.draw_selection(s, viewer_h, mut c)
 
     // Cursor del beat activo: cápsula cian translúcida con rieles finos (estática)
     if active is .Some(ab) {
@@ -1006,6 +1188,26 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                     v.on_input { move ev =>
                         match ev.kind {
                             .Wheel { dy, .. } => ui.Reply.Send(Msg.ScrollBy(dy.to_i32())),
+                            .Down { button: .Left, .. } => {
+                                let px = ((ev.x - ev.rect.x) * 1000.0).to_i32()
+                                let py = ((ev.y - ev.rect.y + scrolly) * 1000.0).to_i32()
+                                ui.Reply.Send(Msg.ScoreDown(px, py))
+                            }
+                            .Move => {
+                                if s.drag_sel {
+                                    let px = ((ev.x - ev.rect.x) * 1000.0).to_i32()
+                                    let py = ((ev.y - ev.rect.y + scrolly) * 1000.0).to_i32()
+                                    ui.Reply.Send(Msg.ScoreMove(px, py))
+                                } else { ui.Reply.Pass }
+                            }
+                            .Up { button: .Left, .. } => {
+                                let px = ((ev.x - ev.rect.x) * 1000.0).to_i32()
+                                let py = ((ev.y - ev.rect.y + scrolly) * 1000.0).to_i32()
+                                ui.Reply.Send(Msg.ScoreUp(px, py))
+                            }
+                            .Cancel => {
+                                if s.drag_sel { ui.Reply.Send(Msg.ScoreCancel) } else { ui.Reply.Pass }
+                            }
                             _ => ui.Reply.Pass,
                         }
                     }
@@ -1101,7 +1303,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                 }
                 v.space()
                 v.col("rightbox", ui.Box { w: .Fixed { pt: 520.0 }, align: .End }) { mut v =>
-                    v.text_box("right", "ESPACIO: PLAY/PAUSA · TEMPO: SLIDER 30–300 BPM", .Fill, .Hug, footer_right)
+                    v.text_box("right", "CLIC EN PARTITURA: IR · ARRASTRA: LOOP 3-2-1 · ESPACIO: PLAY/PAUSA", .Fill, .Hug, footer_right)
                 }
             }
         }

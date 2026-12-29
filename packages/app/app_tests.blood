@@ -1,0 +1,72 @@
+namespace guitarbook.app.tests
+
+test "selección en partitura: beat_at_point y clic que busca y deselecciona" {
+    let s = guitarbook.app.Model.new()
+    assert s.layout.beats.len() > 3u64
+    let bs = s.layout.beats[2u64]
+    let cx = bs.x + bs.w * 0.5
+    let cy = bs.y + bs.h * 0.5
+    let hit = guitarbook.app.beat_at_point(s, cx, cy)
+    if hit is .Some(i) { assert i == 2u64 } else { assert false }
+    // Punto muy a la derecha/abajo: sigue devolviendo el tiempo más cercano (último)
+    let far = guitarbook.app.beat_at_point(s, 99999.0, 99999.0)
+    if far is .Some(_i) { assert true } else { assert false }
+    // Clic con un loop activo: salta al inicio del tiempo pulsado y deselecciona
+    s.transport = guitarbook.core.TransportState {
+        state: .Stopped, position_ms: 0.0, speed: 1.0, looping: true, loop_start_ms: 0.0, loop_end_ms: 600.0,
+    }
+    s.drag_sel = true
+    s.drag_anchor = 2u64
+    s.drag_cur = 2u64
+    guitarbook.app.score_pointer_up(mut s, cx, cy)
+    assert !s.drag_sel
+    assert s.transport.state == .Stopped && !s.transport.looping
+    assert s.transport.loop_end_ms == 0.0 && s.transport.loop_start_ms == 0.0 && !s.transport.in_countin()
+    let r_opt = guitarbook.core.beat_ticks(s.plan, s.track, bs.measure, bs.beat)
+    if r_opt is .Some(r) {
+        let expect = guitarbook.core.tick_to_ms(s.plan, r.0)
+        assert (s.transport.position_ms - expect).abs() < 0.001
+    } else { assert false }
+    // Un clic posterior en otro tiempo mueve la posición (adelantar/atrasar)
+    let bs5 = s.layout.beats[5u64]
+    s.drag_sel = true
+    s.drag_anchor = 5u64
+    s.drag_cur = 5u64
+    guitarbook.app.score_pointer_up(mut s, bs5.x + bs5.w * 0.5, bs5.y + bs5.h * 0.5)
+    if guitarbook.core.beat_ticks(s.plan, s.track, bs5.measure, bs5.beat) is .Some(r5) {
+        assert (s.transport.position_ms - guitarbook.core.tick_to_ms(s.plan, r5.0)).abs() < 0.001
+    } else { assert false }
+}
+
+test "selección en partitura: arrastrar un rango activa LOOP y cuenta 3-2-1" {
+    let s = guitarbook.app.Model.new()
+    assert s.layout.beats.len() > 3u64
+    let bs1 = s.layout.beats[1u64]
+    let bs3 = s.layout.beats[3u64]
+    s.drag_sel = true
+    s.drag_anchor = 1u64
+    s.drag_cur = 1u64
+    guitarbook.app.score_pointer_up(mut s, bs3.x + bs3.w * 0.5, bs3.y + bs3.h * 0.5)
+    assert !s.drag_sel
+    assert s.transport.state == .Playing && s.transport.looping && s.transport.has_loop_range(s.plan)
+    let r1 = guitarbook.core.beat_ticks(s.plan, s.track, bs1.measure, bs1.beat)
+    let r3 = guitarbook.core.beat_ticks(s.plan, s.track, bs3.measure, bs3.beat)
+    if r1 is .Some(a) {
+        if r3 is .Some(b) {
+            let st = guitarbook.core.tick_to_ms(s.plan, a.0)
+            let en = guitarbook.core.tick_to_ms(s.plan, b.1)
+            assert (s.transport.loop_start_ms - st).abs() < 0.001
+            assert (s.transport.loop_end_ms - en).abs() < 0.001
+            assert (s.transport.position_ms - st).abs() < 0.001
+            assert s.transport.in_countin() && guitarbook.core.countin_digit(s.transport) == 3u64
+        } else { assert false }
+    } else { assert false }
+    // Arrastre en sentido inverso (de derecha a izquierda) produce el mismo rango ordenado
+    let s2 = guitarbook.app.Model.new()
+    s2.drag_sel = true
+    s2.drag_anchor = 3u64
+    s2.drag_cur = 3u64
+    guitarbook.app.score_pointer_up(mut s2, bs1.x + bs1.w * 0.5, bs1.y + bs1.h * 0.5)
+    assert s2.transport.looping && (s2.transport.loop_end_ms - s.transport.loop_end_ms).abs() < 0.001
+    assert (s2.transport.loop_start_ms - s.transport.loop_start_ms).abs() < 0.001
+}

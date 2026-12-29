@@ -220,30 +220,79 @@ test "el BPM del slider acelera o frena la pista en la misma proporción" {
     assert guitarbook.core.bpm_at_speed(120u32, c.speed) == 150u32
     assert guitarbook.core.bpm_at_speed(120u32, e.speed) == 90u32
 }
-test "loop A–B: repite el rango y no altera fuera de rango" {
+
+test "loop A–B: cuenta atrás 3-2-1 al iniciar y al repetir" {
     let song = mini_song()
     let plan = guitarbook.core.unfold(song)
-    // Rango [500, 1000) con looping: 600 ms reales desde 500 -> 1100 -> envuelve a 600
-    let s1 = guitarbook.core.TransportState { state: .Playing, position_ms: 500.0, speed: 1.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
-    let (s2, evs) = guitarbook.core.advance(s1, 600.0, plan)
-    assert s2.state == .Playing && evs.is_empty()
-    assert (s2.position_ms - 600.0).abs() < 0.001
-    let (s3, _) = guitarbook.core.advance(s2, 500.0, plan)
-    assert (s3.position_ms - 600.0).abs() < 0.001
-    // Sin looping, el rango A–B no corta la canción
-    let s4 = guitarbook.core.TransportState { state: .Playing, position_ms: 900.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
-    let (s5, _) = guitarbook.core.advance(s4, 300.0, plan)
-    assert s5.state == .Playing && (s5.position_ms - 1200.0).abs() < 0.001
-    // Activar LOOP desde fuera del rango salta al inicio del rango
-    let s6 = guitarbook.core.TransportState { state: .Paused, position_ms: 0.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
-    let (s7, _) = guitarbook.core.apply(s6, guitarbook.core.Command.ToggleLoop, plan)
-    assert s7.looping && (s7.position_ms - 500.0).abs() < 0.001
-    // Play desde detenido con looping y rango salta al inicio del rango
-    let s8 = guitarbook.core.TransportState { state: .Stopped, position_ms: 0.0, speed: 1.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
-    let (s9, _) = guitarbook.core.apply(s8, guitarbook.core.Command.Play, plan)
-    assert s9.state == .Playing && (s9.position_ms - 500.0).abs() < 0.001
-    // Loop de canción completa sin rango sigue funcionando
-    let s10 = guitarbook.core.TransportState { state: .Playing, position_ms: 1800.0, speed: 1.0, looping: true }
-    let (s11, _) = guitarbook.core.advance(s10, 500.0, plan)
-    assert (s11.position_ms - 300.0).abs() < 0.001
+    // Play desde detenido con rango [500,1000): salta a 500 y entra en cuenta 3-2-1 (negra=500 ms)
+    let s0 = guitarbook.core.TransportState { state: .Stopped, position_ms: 0.0, speed: 1.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s1, evs1) = guitarbook.core.apply(s0, guitarbook.core.Command.Play, plan)
+    assert s1.state == .Playing && (s1.position_ms - 500.0).abs() < 0.001
+    assert s1.has_loop_range(plan) && s1.in_countin()
+    assert (s1.countin_beat_ms - 500.0).abs() < 0.001 && (s1.countin_ms - 1500.0).abs() < 0.001
+    assert guitarbook.core.countin_digit(s1) == 3u64
+    assert evs1.len() == 1u64
+    // La posición no avanza durante la cuenta; 600 ms después quedan 900 ms → dígito 2
+    let (s2, _) = guitarbook.core.advance(s1, 600.0, plan)
+    assert (s2.position_ms - 500.0).abs() < 0.001 && (s2.countin_ms - 900.0).abs() < 0.001
+    assert guitarbook.core.countin_digit(s2) == 2u64
+    // Pausar y reanudar conserva la cuenta atrás
+    let (s2p, _) = guitarbook.core.apply(s2, guitarbook.core.Command.Pause, plan)
+    let (s2a, _) = guitarbook.core.advance(s2p, 400.0, plan)
+    assert (s2a.countin_ms - 900.0).abs() < 0.001
+    let (s2r, _) = guitarbook.core.apply(s2p, guitarbook.core.Command.Play, plan)
+    assert (s2r.countin_ms - 900.0).abs() < 0.001 && (s2r.position_ms - 500.0).abs() < 0.001
+    // 500 ms más: quedan 400 ms de cuenta → dígito 1
+    let (s3, _) = guitarbook.core.advance(s2r, 500.0, plan)
+    assert (s3.position_ms - 500.0).abs() < 0.001 && (s3.countin_ms - 400.0).abs() < 0.001
+    assert guitarbook.core.countin_digit(s3) == 1u64
+    // 500 ms: se agotan los 400 de cuenta y 100 avanzan la canción → posición 600
+    let (s4, evs4) = guitarbook.core.advance(s3, 500.0, plan)
+    assert evs4.is_empty() && !s4.in_countin() && (s4.position_ms - 600.0).abs() < 0.001
+    // 500 ms más: 1100 >= 1000 → vuelve a 500 con cuenta 3-2-1 nueva
+    let (s5, evs5) = guitarbook.core.advance(s4, 500.0, plan)
+    assert evs5.is_empty() && s5.state == .Playing
+    assert (s5.position_ms - 500.0).abs() < 0.001 && (s5.countin_ms - 1500.0).abs() < 0.001 && guitarbook.core.countin_digit(s5) == 3u64
+    // Sin looping, el rango no corta la canción
+    let s6 = guitarbook.core.TransportState { state: .Playing, position_ms: 900.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s7, _) = guitarbook.core.advance(s6, 300.0, plan)
+    assert s7.state == .Playing && (s7.position_ms - 1200.0).abs() < 0.001
+    // Loop de canción completa (sin rango): al volver a 0 también hace cuenta 3-2-1
+    let s8 = guitarbook.core.TransportState { state: .Playing, position_ms: 1800.0, speed: 1.0, looping: true }
+    let (s9, evs9) = guitarbook.core.advance(s8, 500.0, plan)
+    assert evs9.is_empty() && s9.position_ms.abs() < 0.001 && (s9.countin_ms - 1500.0).abs() < 0.001
+    // A velocidad 2x la cuenta es más corta: 3 pulsos de 250 ms
+    let s10 = guitarbook.core.TransportState { state: .Stopped, speed: 2.0, looping: true, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s11, _) = guitarbook.core.apply(s10, guitarbook.core.Command.Play, plan)
+    assert (s11.countin_beat_ms - 250.0).abs() < 0.001 && (s11.countin_ms - 750.0).abs() < 0.001
+    // ToggleLoop desde pausa fuera del rango salta al inicio (sin cuenta hasta reproducir)
+    let s12 = guitarbook.core.TransportState { state: .Paused, position_ms: 0.0, speed: 1.0, looping: false, loop_start_ms: 500.0, loop_end_ms: 1000.0 }
+    let (s13, _) = guitarbook.core.apply(s12, guitarbook.core.Command.ToggleLoop, plan)
+    assert s13.looping && (s13.position_ms - 500.0).abs() < 0.001 && !s13.in_countin()
+}
+
+test "selección en la partitura: seek + deseleccionar y loop_selection con cuenta" {
+    let song = mini_song()
+    let plan = guitarbook.core.unfold(song)
+    // Clic: fija posición, quita loop/rango y cancela cuenta atrás
+    let s0 = guitarbook.core.TransportState { state: .Stopped, position_ms: 500.0, speed: 1.0, looping: true, loop_start_ms: 200.0, loop_end_ms: 800.0, countin_ms: 900.0, countin_beat_ms: 300.0 }
+    let s1 = guitarbook.core.seek_clear_loop(s0, 1250.0, plan)
+    assert s1.state == .Stopped && (s1.position_ms - 1250.0).abs() < 0.001
+    assert !s1.looping && s1.loop_end_ms == 0.0 && s1.loop_start_ms == 0.0 && !s1.in_countin()
+    // Si estaba reproduciendo, sigue reproduciendo desde el nuevo punto
+    let s2 = guitarbook.core.TransportState { state: .Playing, position_ms: 100.0, speed: 1.0, looping: true, loop_start_ms: 400.0, loop_end_ms: 900.0 }
+    let s3 = guitarbook.core.seek_clear_loop(s2, 1300.0, plan)
+    assert s3.state == .Playing && (s3.position_ms - 1300.0).abs() < 0.001 && !s3.looping
+    // Selección de rango: loop + cuenta 3-2-1 desde el inicio
+    let s4 = guitarbook.core.loop_selection(guitarbook.core.TransportState {}, 500.0, 1500.0, plan)
+    assert s4.state == .Playing && s4.looping && s4.has_loop_range(plan)
+    assert (s4.loop_start_ms - 500.0).abs() < 0.001 && (s4.loop_end_ms - 1500.0).abs() < 0.001
+    assert (s4.position_ms - 500.0).abs() < 0.001 && (s4.countin_ms - 1500.0).abs() < 0.001 && guitarbook.core.countin_digit(s4) == 3u64
+    // Rango degenerado → se comporta como seek sin loop
+    let s5 = guitarbook.core.loop_selection(s4, 700.0, 700.0, plan)
+    assert !s5.looping && !s5.in_countin() && s5.state == .Playing
+    // beat_ticks: tiempo (compás 0, beat 1) empieza en tick 480 (negra) y dura 480
+    let br = guitarbook.core.beat_ticks(plan, 0u64, 0u64, 1u64)
+    if br is .Some(t) { assert t.0 == 480u64 && t.1 == 960u64 } else { assert false }
+    assert guitarbook.core.beat_ticks(plan, 0u64, 99u64, 0u64).is_none()
 }

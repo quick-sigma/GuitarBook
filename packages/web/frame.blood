@@ -286,6 +286,22 @@ pub fn gb_set_bpm(handle: u64, bpm: u32) -> u32 {
     1u32
 }
 
+/// Milisegundos reales restantes de la cuenta atrás 3-2-1 del loop (0 si no hay).
+@export("gb_countin_ms")
+pub fn gb_countin_ms(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.countin_ms
+}
+
+/// Duración en ms reales de un pulso de la cuenta atrás del loop (para derivar 3, 2, 1).
+@export("gb_countin_beat_ms")
+pub fn gb_countin_beat_ms(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport.countin_beat_ms
+}
+
 /// Loop A–B: fija el rango [start_ms, end_ms) y activa looping. Devuelve 1 si el rango es válido.
 @export("gb_loop_set")
 pub fn gb_loop_set(handle: u64, start_ms: f64, end_ms: f64) -> u32 {
@@ -300,8 +316,10 @@ pub fn gb_loop_set(handle: u64, start_ms: f64, end_ms: f64) -> u32 {
     let mp0 = guitarbook.core.metronome_at(s.model.plan, tick0)
     let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, t.speed)
     let pos = if t.position_ms < st0 - 0.001 || t.position_ms >= en0 - 0.001 { st0 } else { t.position_ms }
+    let moved = (pos - t.position_ms).abs() > 0.001
     s.model.transport = guitarbook.core.TransportState {
         state: t.state, position_ms: pos, speed: t.speed, looping: true, loop_start_ms: st0, loop_end_ms: en0,
+        countin_ms: if moved { 0.0 } else { t.countin_ms }, countin_beat_ms: if moved { 0.0 } else { t.countin_beat_ms },
     }
     guitarbook.app.sync_metro_phase(mut s.model, false, old_eff, mp0.beats)
     1u32
@@ -315,6 +333,7 @@ pub fn gb_loop_clear(handle: u64) -> u32 {
     let t = s.model.transport
     s.model.transport = guitarbook.core.TransportState {
         state: t.state, position_ms: t.position_ms, speed: t.speed, looping: false, loop_start_ms: 0.0, loop_end_ms: 0.0,
+        countin_ms: 0.0, countin_beat_ms: 0.0,
     }
     1u32
 }
@@ -356,7 +375,7 @@ pub fn gb_seek_ms(handle: u64, ms: f64) -> u32 {
     let old_eff = guitarbook.core.bpm_at_speed(mp0.bpm, t.speed)
     s.model.transport = guitarbook.core.TransportState {
         state: t.state, position_ms: target, speed: t.speed, looping: t.looping,
-        loop_start_ms: t.loop_start_ms, loop_end_ms: t.loop_end_ms,
+        loop_start_ms: t.loop_start_ms, loop_end_ms: t.loop_end_ms, countin_ms: 0.0, countin_beat_ms: 0.0,
     }
     guitarbook.app.sync_metro_phase(mut s.model, false, old_eff, mp0.beats)
     1u32

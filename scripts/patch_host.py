@@ -1,4 +1,4 @@
-import pathlib, sys
+import pathlib, sys, re
 web = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'web')
 NL = chr(10)
 
@@ -19,7 +19,7 @@ if 'loadBytes(' not in s:
       })
     },
     audioState() {
-      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle)])
+      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle), e.gb_countin_ms(handle), e.gb_countin_beat_ms(handle)])
     },
     fretboardPlan() {
       return guard(() => {
@@ -70,14 +70,9 @@ if 'loadBytes(' not in s:
 """
     s = s.replace(anchor, methods + anchor, 1)
 else:
-    # Compatibilidad con window.js ya parcheado en builds anteriores
-    new_state = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle)])"
-    old3 = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle)])"
-    old6 = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle)])"
-    if old6 in s:
-        s = s.replace(old6, new_state, 1)
-    elif old3 in s:
-        s = s.replace(old3, new_state, 1)
+    # Compatibilidad con window.js ya parcheado en builds anteriores: normaliza audioState a 11 valores.
+    new_state = "      return guard(() => [e.gb_position(handle), e.gb_state(handle), e.gb_speed(handle), e.gb_metronome(handle), e.gb_bpm(handle), e.gb_metro_beats(handle), e.gb_looping(handle), e.gb_loop_start(handle), e.gb_loop_end(handle), e.gb_countin_ms(handle), e.gb_countin_beat_ms(handle)])"
+    s = re.sub(r"      return guard\(\(\) => \[e\.gb_position\(handle\), e\.gb_state\(handle\), e\.gb_speed\(handle\)[^\n]*\]\)", new_state, s, count=1)
 
 if 'audioTick(dtMs) {' not in s:
     s = s.replace(anchor, "    audioTick(dtMs) { return guard(() => e.gb_advance(handle, dtMs)) }," + NL

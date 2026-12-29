@@ -50,6 +50,7 @@ reproducción sincronizada. Escrito en Blood, con interfaz web (Wasm).
 | [0012](adr/0012-mastil-animado.md) | Mástil de guitarra animado (pestaña VER): dominio en Blood + motor Canvas desacoplado |
 | [0013](adr/0013-mastil-neuro-rendimiento.md) | Mástil neurocognitivo en tiempo real: 3 módulos, perfiles/modos/guía decreciente, ducking, loop A–B, LAB y tests |
 | [0014](adr/0014-predictor-acordes.md) | Predictor de acordes sin cifrar (arpegios, sweeps, bloques): dominio en Blood, grip completo en el mástil y regla sin flechas dentro de acordes |
+| [0015](adr/0015-seleccion-partitura-loop-countin.md) | Selección de rango en la partitura por arrastre, clic para buscar/deseleccionar y loop con cuenta atrás 3-2-1 visible y audible al empezar y en cada vuelta |
 
 > Antes de implementar, leer [CRITICA-ARQUITECTURA.md](CRITICA-ARQUITECTURA.md): riesgos y orden de ataque recomendado.
 
